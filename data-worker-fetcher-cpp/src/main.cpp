@@ -73,6 +73,7 @@ struct PositionState {
     double average_entry_price = 0.0;
     double last_entry_price = 0.0;
     int entry_count = 0;
+    std::vector<double> entry_prices;
 };
 
 using PositionBook = std::unordered_map<std::string, PositionState>;
@@ -86,7 +87,9 @@ bool persistCycleState(ConfigFetcher& configFetcher, const std::string& email,
     const PositionState& shortState = shortPosition == positions.end() ? empty : shortPosition->second;
     return configFetcher.persistCycleState(email, symbol,
                                            longState.last_entry_price, longState.entry_count,
-                                           shortState.last_entry_price, shortState.entry_count);
+                                           shortState.last_entry_price, shortState.entry_count,
+                                           longState.average_entry_price, shortState.average_entry_price,
+                                           longState.entry_prices, shortState.entry_prices);
 }
 
 bool executeOrderAndNotify(BitunixExchange& exchange, const std::string& session_email,
@@ -166,6 +169,7 @@ bool executeOrderAndNotify(BitunixExchange& exchange, const std::string& session
         position.quantity = new_quantity;
         position.last_entry_price = close_price;
         ++position.entry_count;
+        position.entry_prices.push_back(close_price);
         if (!persistCycleState(configFetcher, session_email, bot.symbol, positions)) {
             std::cerr << " [WORKER STATE] Trade opened but cycle progress was not persisted for "
                       << bot.symbol << "." << std::endl;
@@ -254,6 +258,9 @@ int main() {
                     if (bot.last_long_entry_price > 0.0 && bot.long_trade_count > 0) {
                         state.last_entry_price = bot.last_long_entry_price;
                         state.entry_count = bot.long_trade_count;
+                        state.average_entry_price = bot.long_average_entry_price;
+                        state.entry_prices = bot.long_entry_prices;
+                        if (state.entry_prices.empty()) state.entry_prices.push_back(bot.last_long_entry_price);
                     }
                 }
                 if (restored_position_keys.insert(short_key).second) {
@@ -261,6 +268,9 @@ int main() {
                     if (bot.last_short_entry_price > 0.0 && bot.short_trade_count > 0) {
                         state.last_entry_price = bot.last_short_entry_price;
                         state.entry_count = bot.short_trade_count;
+                        state.average_entry_price = bot.short_average_entry_price;
+                        state.entry_prices = bot.short_entry_prices;
+                        if (state.entry_prices.empty()) state.entry_prices.push_back(bot.last_short_entry_price);
                     }
                 }
                 std::cout << "\n[SCAN] Evaluating " << bot.symbol
@@ -285,10 +295,16 @@ int main() {
                     const std::string position_key = strategy_key + ":" + open_position.side;
                     auto& position = positions[position_key];
                     position.quantity = open_position.quantity;
-                    position.average_entry_price = open_position.average_open_price;
+                    if (std::abs(position.average_entry_price - open_position.average_open_price) > 1e-10) {
+                        position.average_entry_price = open_position.average_open_price;
+                        cycle_state_changed = true;
+                    }
                     if (position.last_entry_price <= 0.0) {
                         position.last_entry_price = open_position.average_open_price;
                         if (position.entry_count <= 0) position.entry_count = 1;
+                        if (position.entry_prices.empty()) {
+                            position.entry_prices.push_back(open_position.average_open_price);
+                        }
                         cycle_state_changed = true;
                     }
                     if (open_position.side == "LONG") has_long_position = true;
@@ -346,113 +362,146 @@ int main() {
                 bool all_rsi_valid = !bot.rsi_indicators.empty();
                 double signal_rsi = -1.0;
                 double last_close = 0.0;
+                std::vector<IndicatorStatus> indicator_statuses;
                 for (const auto& indicator : bot.rsi_indicators) {
                     std::vector<double> closes;
-                    int kline_limit = std::max(50, indicator.period * 3);
+                    const int kline_limit = std::max(50, indicator.period * 3);
                     if (!market_analyzer.fetchClosingPrices(bot.symbol, indicator.timeframe, kline_limit, closes)) {
                         std::cerr << "       -> [ERROR] Failed to fetch RSI klines for "
                                   << indicator.timeframe << std::endl;
                         all_rsi_valid = false;
+                        is_oversold = false;
+                        is_overbought = false;
+                        indicator_statuses.push_back({"RSI", "RSI " + std::to_string(indicator.period),
+                                                      indicator.timeframe, false, false, false});
                         continue;
                     }
                     const double rsi = market_analyzer.calculateWildersRSI(closes, indicator.period);
                     if (rsi < 0.0) {
                         all_rsi_valid = false;
+                        is_oversold = false;
+                        is_overbought = false;
+                        indicator_statuses.push_back({"RSI", "RSI " + std::to_string(indicator.period),
+                                                      indicator.timeframe, false, false, false});
                         continue;
                     }
+                    const bool long_passed = rsi <= indicator.oversold;
+                    const bool short_passed = rsi >= indicator.overbought;
+                    indicator_statuses.push_back({"RSI", "RSI " + std::to_string(indicator.period),
+                                                  indicator.timeframe, true, long_passed, short_passed});
                     std::cout << "       -> RSI (" << indicator.timeframe << ", "
                               << indicator.period << "): " << rsi
                               << " | oversold <= " << indicator.oversold
                               << ", overbought >= " << indicator.overbought << std::endl;
                     if (signal_rsi < 0.0) signal_rsi = rsi;
-                    is_oversold = is_oversold && rsi <= indicator.oversold;
-                    is_overbought = is_overbought && rsi >= indicator.overbought;
+                    is_oversold = is_oversold && long_passed;
+                    is_overbought = is_overbought && short_passed;
                     if (last_close <= 0.0 && !closes.empty()) last_close = closes.back();
                 }
 
-                if (signal_rsi >= 0.0 && all_rsi_valid) {
-                        bool all_volume_surges = true;
-                        for (const auto& indicator : bot.volume_indicators) {
-                            const bool volume_surge = market_analyzer.fetchVolumeSurge(
-                                bot.symbol, indicator.timeframe, indicator.multiplier);
-                            all_volume_surges = all_volume_surges && volume_surge;
-                        }
-                        bool all_bullish_hammers = bot.hammer_indicators.empty();
-                        bool all_bearish_hammers = bot.hammer_indicators.empty();
-                        for (const auto& hammer : bot.hammer_indicators) {
-                        bool bullish_hammer = false;
-                        bool bearish_hammer = false;
-                        std::string kline_url = "https://api.binance.com/api/v3/klines?symbol=" + bot.symbol + "&interval=" + hammer.timeframe + "&limit=1";
-                        std::string kline_resp = fetchUrl(kline_url);
+                bool all_volume_surges = true;
+                for (const auto& indicator : bot.volume_indicators) {
+                    const auto surge = market_analyzer.fetchVolumeSurge(
+                            bot.symbol, indicator.timeframe, indicator.multiplier);
+                    const bool passed = surge.value_or(false);
+                    all_volume_surges = all_volume_surges && passed && surge.has_value();
+                    indicator_statuses.push_back({
+                            "VOLUME", "Volume ×" + std::to_string(indicator.multiplier),
+                            indicator.timeframe, surge.has_value(), passed, passed});
+                }
 
-                        if (!kline_resp.empty()) {
-                            try {
-                                auto j = nlohmann::json::parse(kline_resp);
-                                if (!j.empty()) {
-                                    auto latest_candle = j[0];
-                                    long long open_time_ms = latest_candle[0].get<long long>();
-                                    double open  = std::stod(latest_candle[1].get<std::string>());
-                                    double high  = std::stod(latest_candle[2].get<std::string>());
-                                    double low   = std::stod(latest_candle[3].get<std::string>());
-                                    double close = std::stod(latest_candle[4].get<std::string>());
+                bool all_bullish_hammers = bot.hammer_indicators.empty();
+                bool all_bearish_hammers = bot.hammer_indicators.empty();
+                bool any_hammer_candle_new = bot.hammer_indicators.empty();
+                for (std::size_t index = 0; index < bot.hammer_indicators.size(); ++index) {
+                    const auto& hammer = bot.hammer_indicators[index];
+                    bool bullish_hammer = false;
+                    bool bearish_hammer = false;
+                    bool evaluated = false;
+                    const std::string kline_url =
+                            "https://api.binance.com/api/v3/klines?symbol=" + bot.symbol +
+                            "&interval=" + hammer.timeframe + "&limit=2";
+                    const std::string kline_resp = fetchUrl(kline_url);
 
-                                    int threshold_seconds = 90;
-                                    if (hammer.timeframe == "1m") threshold_seconds = 30;
-                                    else if (hammer.timeframe == "3m") threshold_seconds = 90;
-                                    else if (hammer.timeframe == "5m") threshold_seconds = 150;
-                                    else if (hammer.timeframe == "15m") threshold_seconds = 450;
+                    if (!kline_resp.empty()) {
+                        try {
+                            const auto klines = nlohmann::json::parse(kline_resp);
+                            if (klines.is_array() && klines.size() >= 2 &&
+                                klines[klines.size() - 2].is_array() &&
+                                klines[klines.size() - 2].size() > 4) {
+                                const auto& closed_candle = klines[klines.size() - 2];
+                                const long long open_time_ms = closed_candle[0].get<long long>();
+                                const double open = std::stod(closed_candle[1].get<std::string>());
+                                const double high = std::stod(closed_candle[2].get<std::string>());
+                                const double low = std::stod(closed_candle[3].get<std::string>());
+                                const double close = std::stod(closed_candle[4].get<std::string>());
 
-                                    if (market_analyzer.sufficientTimePass(open_time_ms, threshold_seconds)) {
+                                bullish_hammer = market_analyzer.hammerPattern(
+                                        open, high, low, close, true, hammer.multiplier);
+                                bearish_hammer = market_analyzer.hammerPattern(
+                                        open, high, low, close, false, hammer.multiplier);
+                                evaluated = true;
 
-                                        bullish_hammer = market_analyzer.hammerPattern(
-                                            open, high, low, close, true, hammer.multiplier);
-                                        bearish_hammer = market_analyzer.hammerPattern(
-                                            open, high, low, close, false, hammer.multiplier);
-                                    }
-                                    }
-                            } catch (const std::exception& e) {
-                                std::cerr << "       -> [ERROR] Failed to parse live candle: " << e.what() << std::endl;
+                                int threshold_seconds = 90;
+                                if (hammer.timeframe == "1m") threshold_seconds = 30;
+                                else if (hammer.timeframe == "3m") threshold_seconds = 90;
+                                else if (hammer.timeframe == "5m") threshold_seconds = 150;
+                                else if (hammer.timeframe == "15m") threshold_seconds = 450;
+                                const std::string indicator_key =
+                                        strategy_key + ":hammer:" + hammer.timeframe + ":" +
+                                        std::to_string(index);
+                                any_hammer_candle_new = market_analyzer.sufficientTimePass(
+                                        indicator_key, open_time_ms, threshold_seconds) || any_hammer_candle_new;
                             }
+                        } catch (const std::exception& e) {
+                            std::cerr << "       -> [ERROR] Failed to parse closed candle: "
+                                      << e.what() << std::endl;
                         }
-                        all_bullish_hammers = all_bullish_hammers && bullish_hammer;
-                        all_bearish_hammers = all_bearish_hammers && bearish_hammer;
-                        }
+                    }
+                    all_bullish_hammers = all_bullish_hammers && bullish_hammer;
+                    all_bearish_hammers = all_bearish_hammers && bearish_hammer;
+                    indicator_statuses.push_back({
+                            "HAMMER", "Hammer ×" + std::to_string(hammer.multiplier),
+                            hammer.timeframe, evaluated, bullish_hammer, bearish_hammer});
+                }
 
-                        // ==========================================
-                        // STANDARD RSI FALLBACK TRADE EXECUTION
+                if (!config_fetcher.persistIndicatorState(session.email, bot.symbol, indicator_statuses)) {
+                    std::cerr << " [WORKER STATE] Could not sync indicator status for "
+                              << bot.symbol << "." << std::endl;
+                }
 
-                        const bool long_signal = (bot.trading_side == "LONG" || bot.trading_side == "BOTH") &&
-                                is_oversold && all_volume_surges && all_bullish_hammers;
-                        const bool short_signal = (bot.trading_side == "SHORT" || bot.trading_side == "BOTH") &&
-                                is_overbought && all_volume_surges && all_bearish_hammers;
-                        const char* volume_status = bot.volume_indicators.empty()
-                                ? "disabled" : all_volume_surges ? "yes" : "no";
-                        const char* bullish_hammer_status = bot.hammer_indicators.empty()
-                                ? "disabled" : all_bullish_hammers ? "yes" : "no";
-                        const char* bearish_hammer_status = bot.hammer_indicators.empty()
-                                ? "disabled" : all_bearish_hammers ? "yes" : "no";
-                        std::cout << "       -> Conditions: long_rsi=" << (is_oversold ? "yes" : "no")
-                                  << ", short_rsi=" << (is_overbought ? "yes" : "no")
-                                  << ", volume=" << volume_status
-                                  << ", bullish_hammer=" << bullish_hammer_status
-                                  << ", bearish_hammer=" << bearish_hammer_status
-                                  << std::endl;
-                        if (long_signal) {
-                            std::cout << " [SIGNAL - BUY] " << bot.symbol << " All configured indicators are bullish." << std::endl;
-                            executeOrderAndNotify(exchange, session.email, bot, "BUY",
-                                                  "All configured indicators bullish", signal_rsi,
-                                                  last_close, positions, config_fetcher);
-                        } else if (short_signal) {
-                            std::cout << " [SIGNAL - SELL] " << bot.symbol << " All configured indicators are bearish." << std::endl;
-                            executeOrderAndNotify(exchange, session.email, bot, "SELL",
-                                                  "All configured indicators bearish", signal_rsi,
-                                                  last_close, positions, config_fetcher);
-                        } else {
-                            std::cout << "       -> Not all configured indicators agree. Holding position." << std::endl;
-                        }
-
+                const bool long_signal = signal_rsi >= 0.0 && all_rsi_valid &&
+                        (bot.trading_side == "LONG" || bot.trading_side == "BOTH") &&
+                        is_oversold && all_volume_surges && all_bullish_hammers && any_hammer_candle_new;
+                const bool short_signal = signal_rsi >= 0.0 && all_rsi_valid &&
+                        (bot.trading_side == "SHORT" || bot.trading_side == "BOTH") &&
+                        is_overbought && all_volume_surges && all_bearish_hammers && any_hammer_candle_new;
+                const char* volume_status = bot.volume_indicators.empty()
+                        ? "disabled" : all_volume_surges ? "yes" : "no";
+                const char* bullish_hammer_status = bot.hammer_indicators.empty()
+                        ? "disabled" : all_bullish_hammers ? "yes" : "no";
+                const char* bearish_hammer_status = bot.hammer_indicators.empty()
+                        ? "disabled" : all_bearish_hammers ? "yes" : "no";
+                std::cout << "       -> Conditions: long_rsi=" << (is_oversold ? "yes" : "no")
+                          << ", short_rsi=" << (is_overbought ? "yes" : "no")
+                          << ", volume=" << volume_status
+                          << ", bullish_hammer=" << bullish_hammer_status
+                          << ", bearish_hammer=" << bearish_hammer_status
+                          << std::endl;
+                if (long_signal) {
+                    std::cout << " [SIGNAL - BUY] " << bot.symbol << " All configured indicators are bullish." << std::endl;
+                    executeOrderAndNotify(exchange, session.email, bot, "BUY",
+                                          "All configured indicators bullish", signal_rsi,
+                                          last_close, positions, config_fetcher);
+                } else if (short_signal) {
+                    std::cout << " [SIGNAL - SELL] " << bot.symbol << " All configured indicators are bearish." << std::endl;
+                    executeOrderAndNotify(exchange, session.email, bot, "SELL",
+                                          "All configured indicators bearish", signal_rsi,
+                                          last_close, positions, config_fetcher);
+                } else if (!all_rsi_valid) {
+                    std::cerr << "       -> [WARNING] No valid values for every configured RSI indicator." << std::endl;
                 } else {
-                    std::cerr << "       -> [WARNING] No configured RSI produced a valid value." << std::endl;
+                    std::cout << "       -> Not all configured indicators agree. Holding position." << std::endl;
                 }
             }
             }

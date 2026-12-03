@@ -42,4 +42,16 @@ class BotConfigTests {
         assertNotNull(botConfig.getUpdatedAt());
         assertFalse(botConfig.getUpdatedAt().isBefore(createdAt));
     }
+
+    @Test
+    void workerStateUpdatesDoNotChangeStrategyConfigurationTimestamp() {
+        BotConfig botConfig = new BotConfig();
+        botConfig.onCreate();
+        Instant updatedAt = botConfig.getUpdatedAt();
+
+        botConfig.markWorkerStateUpdate();
+        botConfig.onUpdate();
+
+        assertEquals(updatedAt, botConfig.getUpdatedAt());
+    }
 }

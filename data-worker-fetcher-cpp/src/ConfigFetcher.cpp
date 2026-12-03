@@ -245,8 +245,12 @@ bool ConfigFetcher::fetchWorkerSessions(std::vector<WorkerSession>& sessions_out
                 config.price_step_percentage = item.value("price_step_percentage", 0.0);
                 config.last_long_entry_price = item.value("last_long_entry_price", 0.0);
                 config.last_short_entry_price = item.value("last_short_entry_price", 0.0);
+                config.long_average_entry_price = item.value("long_average_entry_price", 0.0);
+                config.short_average_entry_price = item.value("short_average_entry_price", 0.0);
                 config.long_trade_count = item.value("long_trade_count", 0);
                 config.short_trade_count = item.value("short_trade_count", 0);
+                config.long_entry_prices = item.value("long_entry_prices", std::vector<double>{});
+                config.short_entry_prices = item.value("short_entry_prices", std::vector<double>{});
                 if (item.contains("parameters") && item["parameters"].is_object()) {
                     const auto& params = item["parameters"];
                     parseIndicatorConfig(params, config);
@@ -268,12 +272,30 @@ bool ConfigFetcher::fetchWorkerSessions(std::vector<WorkerSession>& sessions_out
 
 bool ConfigFetcher::persistCycleState(const std::string& email, const std::string& symbol,
                                       double longLastEntryPrice, int longTradeCount,
-                                      double shortLastEntryPrice, int shortTradeCount) {
+                                      double shortLastEntryPrice, int shortTradeCount,
+                                      double longAverageEntryPrice, double shortAverageEntryPrice,
+                                      const std::vector<double>& longEntryPrices,
+                                      const std::vector<double>& shortEntryPrices) {
+    const auto validEntryPrices = [](const std::vector<double>& prices, int count, double lastPrice) {
+        if (prices.size() > static_cast<std::size_t>(count) || prices.size() > 10000) return false;
+        for (const double price : prices) {
+            if (!std::isfinite(price) || price <= 0.0) return false;
+        }
+        return prices.empty() ||
+               std::abs(prices.back() - lastPrice) <= 1e-8 ||
+               std::abs(prices.back() - lastPrice) <= std::abs(lastPrice) * 1e-8;
+    };
     if (email.empty() || symbol.empty() || !std::isfinite(longLastEntryPrice) ||
         !std::isfinite(shortLastEntryPrice) || longLastEntryPrice < 0.0 ||
-        shortLastEntryPrice < 0.0 || longTradeCount < 0 || shortTradeCount < 0 ||
+        shortLastEntryPrice < 0.0 || !std::isfinite(longAverageEntryPrice) ||
+        !std::isfinite(shortAverageEntryPrice) || longAverageEntryPrice < 0.0 ||
+        shortAverageEntryPrice < 0.0 || longTradeCount < 0 || shortTradeCount < 0 ||
         ((longTradeCount == 0) != (longLastEntryPrice == 0.0)) ||
-        ((shortTradeCount == 0) != (shortLastEntryPrice == 0.0))) {
+        ((shortTradeCount == 0) != (shortLastEntryPrice == 0.0)) ||
+        ((longTradeCount == 0) != (longAverageEntryPrice == 0.0)) ||
+        ((shortTradeCount == 0) != (shortAverageEntryPrice == 0.0)) ||
+        !validEntryPrices(longEntryPrices, longTradeCount, longLastEntryPrice) ||
+        !validEntryPrices(shortEntryPrices, shortTradeCount, shortLastEntryPrice)) {
         std::cerr << "[WORKER STATE] Refusing invalid cycle state for " << symbol << std::endl;
         return false;
     }
@@ -291,8 +313,12 @@ bool ConfigFetcher::persistCycleState(const std::string& email, const std::strin
         {"symbol", symbol},
         {"longLastEntryPrice", longLastEntryPrice},
         {"longTradeCount", longTradeCount},
+        {"longAverageEntryPrice", longAverageEntryPrice},
         {"shortLastEntryPrice", shortLastEntryPrice},
-        {"shortTradeCount", shortTradeCount}
+        {"shortTradeCount", shortTradeCount},
+        {"shortAverageEntryPrice", shortAverageEntryPrice},
+        {"longEntryPrices", longEntryPrices},
+        {"shortEntryPrices", shortEntryPrices}
     };
     const std::string requestBody = body.dump();
     curl_slist* headers = addWorkerHeaders(nullptr);
@@ -311,6 +337,58 @@ bool ConfigFetcher::persistCycleState(const std::string& email, const std::strin
     curl_easy_cleanup(curl);
     if (result != CURLE_OK || httpStatus < 200 || httpStatus >= 300) {
         std::cerr << "[WORKER STATE] Failed to persist cycle state for " << symbol
+                  << " (HTTP " << httpStatus;
+        if (result != CURLE_OK) std::cerr << ", " << curl_easy_strerror(result);
+        std::cerr << ")" << std::endl;
+        return false;
+    }
+    return true;
+}
+
+bool ConfigFetcher::persistIndicatorState(const std::string& email, const std::string& symbol,
+                                          const std::vector<IndicatorStatus>& statuses) {
+    if (email.empty() || symbol.empty()) return false;
+
+    CURL* curl = curl_easy_init();
+    if (!curl) {
+        std::cerr << "[WORKER STATE] Could not initialize indicator-state request for "
+                  << symbol << std::endl;
+        return false;
+    }
+
+    json indicators = json::array();
+    for (const auto& status : statuses) {
+        indicators.push_back({
+            {"type", status.type},
+            {"label", status.label},
+            {"timeframe", status.timeframe},
+            {"evaluated", status.evaluated},
+            {"longPassed", status.long_passed},
+            {"shortPassed", status.short_passed}
+        });
+    }
+    const std::string endpoint = api_base_url + "/api/v1/worker/indicator-state";
+    const std::string requestBody = json{
+        {"email", email},
+        {"symbol", symbol},
+        {"indicators", indicators}
+    }.dump();
+    curl_slist* headers = addWorkerHeaders(nullptr);
+    headers = curl_slist_append(headers, "Content-Type: application/json");
+    curl_easy_setopt(curl, CURLOPT_URL, endpoint.c_str());
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_POST, 1L);
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, requestBody.c_str());
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(requestBody.size()));
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 5L);
+
+    const CURLcode result = curl_easy_perform(curl);
+    long httpStatus = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpStatus);
+    curl_slist_free_all(headers);
+    curl_easy_cleanup(curl);
+    if (result != CURLE_OK || httpStatus < 200 || httpStatus >= 300) {
+        std::cerr << "[WORKER STATE] Failed to persist indicator state for " << symbol
                   << " (HTTP " << httpStatus;
         if (result != CURLE_OK) std::cerr << ", " << curl_easy_strerror(result);
         std::cerr << ")" << std::endl;

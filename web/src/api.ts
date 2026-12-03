@@ -15,6 +15,14 @@ export type ParametersDto = {
 export type RsiIndicator = { period: number; overbought: number; oversold: number; timeframe: string }
 export type HammerIndicator = { timeframe: string; multiplier: number }
 export type VolumeIndicator = { timeframe: string; multiplier: number }
+export type IndicatorStatus = {
+  type: 'RSI' | 'VOLUME' | 'HAMMER'
+  label: string
+  timeframe: string
+  evaluated: boolean
+  long_passed: boolean
+  short_passed: boolean
+}
 
 export type BotConfig = {
   id: number
@@ -24,6 +32,16 @@ export type BotConfig = {
   price_step_percentage: number
   take_profit_percentage: number
   trade_quantity: number
+  lastLongEntryPrice?: number
+  lastShortEntryPrice?: number
+  lastLongPrice?: number
+  lastShortPrice?: number
+  longTradeCount?: number
+  shortTradeCount?: number
+  long_entry_prices?: number[]
+  short_entry_prices?: number[]
+  indicatorStatuses?: IndicatorStatus[]
+  indicatorStatusUpdatedAt?: string | null
   last_long_price: number
   last_short_price: number
   parameters: ParametersDto

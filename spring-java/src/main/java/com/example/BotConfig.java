@@ -6,6 +6,8 @@ import jakarta.persistence.*;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSetter;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 @Entity
@@ -44,6 +46,24 @@ public class BotConfig{
 
     @Column(name = "short_trade_count", nullable = false)
     private Integer shortTradeCount = 0;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "long_entry_prices", columnDefinition = "jsonb")
+    private List<Double> longEntryPrices = new ArrayList<>();
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "short_entry_prices", columnDefinition = "jsonb")
+    private List<Double> shortEntryPrices = new ArrayList<>();
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "indicator_statuses", columnDefinition = "jsonb")
+    private List<Map<String, Object>> indicatorStatuses = new ArrayList<>();
+
+    @Column(name = "indicator_status_updated_at")
+    private Instant indicatorStatusUpdatedAt;
+
+    @Transient
+    private boolean workerStateUpdate;
 
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
@@ -96,7 +116,8 @@ public class BotConfig{
 
     @PreUpdate
     protected void onUpdate() {
-        updatedAt = Instant.now();
+        if (!workerStateUpdate) updatedAt = Instant.now();
+        workerStateUpdate = false;
     }
 
     public boolean isActive() {
@@ -199,6 +220,41 @@ public class BotConfig{
 
     public void setShortTradeCount(Integer shortTradeCount) {
         this.shortTradeCount = shortTradeCount;
+    }
+
+    @JsonProperty("long_entry_prices")
+    public List<Double> getLongEntryPrices() {
+        return longEntryPrices == null ? List.of() : longEntryPrices;
+    }
+
+    public void setLongEntryPrices(List<Double> longEntryPrices) {
+        this.longEntryPrices = longEntryPrices == null ? new ArrayList<>() : new ArrayList<>(longEntryPrices);
+    }
+
+    @JsonProperty("short_entry_prices")
+    public List<Double> getShortEntryPrices() {
+        return shortEntryPrices == null ? List.of() : shortEntryPrices;
+    }
+
+    public void setShortEntryPrices(List<Double> shortEntryPrices) {
+        this.shortEntryPrices = shortEntryPrices == null ? new ArrayList<>() : new ArrayList<>(shortEntryPrices);
+    }
+
+    public List<Map<String, Object>> getIndicatorStatuses() {
+        return indicatorStatuses == null ? List.of() : indicatorStatuses;
+    }
+
+    public void setIndicatorStatuses(List<Map<String, Object>> indicatorStatuses) {
+        this.indicatorStatuses = indicatorStatuses == null ? new ArrayList<>() : new ArrayList<>(indicatorStatuses);
+        this.indicatorStatusUpdatedAt = Instant.now();
+    }
+
+    public Instant getIndicatorStatusUpdatedAt() {
+        return indicatorStatusUpdatedAt;
+    }
+
+    public void markWorkerStateUpdate() {
+        workerStateUpdate = true;
     }
 
     public void recordAverageTradePrice(String positionSide, double price) {

@@ -1,5 +1,17 @@
-import { FormEvent, PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import {
+  CandlestickSeries,
+  ColorType,
+  createChart,
+  HistogramSeries,
+  LineStyle,
+  type AutoscaleInfoProvider,
+  type IChartApi,
+  type IPriceLine,
+  type ISeriesApi,
+  type UTCTimestamp,
+} from "lightweight-charts";
 import {
   Activity,
   ArrowRight,
@@ -19,7 +31,7 @@ import {
   X,
 } from "lucide-react";
 import * as api from "./api";
-import type { BotConfig, BotDraft, HammerIndicator, RsiIndicator, VolumeIndicator } from "./api";
+import type { BotConfig, BotDraft, HammerIndicator, IndicatorStatus, RsiIndicator, VolumeIndicator } from "./api";
 
 type View = "overview" | "bots" | "credentials";
 type AuthMode = "login" | "register";
@@ -108,6 +120,14 @@ function App() {
   useEffect(() => {
     void loadBots();
   }, []);
+
+  useEffect(() => {
+    if (!email) return;
+    const timer = window.setInterval(() => {
+      void loadBots();
+    }, 10_000);
+    return () => window.clearInterval(timer);
+  }, [email]);
 
   function showNotice(type: "success" | "error", text: string) {
     setNotice({ type, text });
@@ -665,6 +685,7 @@ function Overview({
         />
       </section>
       <MarketOverview bots={bots} onCreateStrategy={onCreateStrategy} />
+      <ExecutionBoard bots={bots} onOpenBot={onOpenBot} />
       <section className="section-heading">
         <div>
           <span className="eyebrow">YOUR STRATEGIES</span>
@@ -719,6 +740,119 @@ function Overview({
       )}
     </>
   );
+}
+
+function ExecutionBoard({
+  bots,
+  onOpenBot,
+}: {
+  bots: BotConfig[];
+  onOpenBot: (bot: BotConfig) => void;
+}) {
+  return (
+    <section className="execution-board" aria-label="Strategy execution board">
+      <div className="section-heading execution-board-heading">
+        <div>
+          <span className="eyebrow">LIVE EXECUTION</span>
+          <h3>Grid positions &amp; signals</h3>
+        </div>
+        <span className="execution-board-refresh">Updates every 10 seconds</span>
+      </div>
+      {bots.length ? (
+        <div className="execution-board-grid">
+          {bots.map((bot) => {
+            const statuses = bot.indicatorStatuses ?? [];
+            return (
+              <article className="execution-board-card" key={bot.id}>
+                <header className="execution-board-card-header">
+                  <div className="execution-board-market">
+                    <span className="strategy-market-icon">{bot.symbol.slice(0, 1)}</span>
+                    <div>
+                      <strong>{bot.symbol}</strong>
+                      <small>{bot.parameters?.trading_side ?? "BOTH"} · {bot.active ? "RUNNING" : "PAUSED"}</small>
+                    </div>
+                  </div>
+                  <button type="button" className="text-button" onClick={() => onOpenBot(bot)}>
+                    Manage <ChevronRight size={14} />
+                  </button>
+                </header>
+                <div className="execution-position-grid">
+                  <div className="execution-position long">
+                    <span>LONG · {bot.longTradeCount ?? 0} entries</span>
+                    <strong>{formatBotPrice(bot.lastLongEntryPrice)}</strong>
+                    <small>Last entry</small>
+                  </div>
+                  <div className="execution-position short">
+                    <span>SHORT · {bot.shortTradeCount ?? 0} entries</span>
+                    <strong>{formatBotPrice(bot.lastShortEntryPrice)}</strong>
+                    <small>Last entry</small>
+                  </div>
+                </div>
+                <div className="execution-indicators">
+                  <div className="execution-indicators-heading">
+                    <strong>Indicator checks</strong>
+                    <small>{formatIndicatorStatusTime(bot.indicatorStatusUpdatedAt)}</small>
+                  </div>
+                  {statuses.length ? statuses.map((status, index) => (
+                    <IndicatorStatusRow key={`${status.type}-${status.timeframe}-${index}`} status={status} />
+                  )) : (
+                    <p className="execution-indicators-empty">
+                      {formatStrategySignals(bot).length
+                        ? "Waiting for the worker to publish its first indicator check."
+                        : "No indicator checks are configured for this strategy."}
+                    </p>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="execution-board-empty">Create a strategy to see its live grid entries and indicator checks.</div>
+      )}
+    </section>
+  );
+}
+
+function IndicatorStatusRow({ status }: { status: IndicatorStatus }) {
+  const dotState = (passed: boolean) => !status.evaluated ? "unknown" : passed ? "passed" : "failed";
+  return (
+    <div className="indicator-status-row">
+      <span className="indicator-status-name">
+        <strong>{formatIndicatorLabel(status.label)}</strong>
+        <small>{status.timeframe}</small>
+      </span>
+      <span className="indicator-status-side">
+        <i role="img" className={`indicator-status-dot ${dotState(status.long_passed)}`} aria-label={`Long ${dotState(status.long_passed)}`} />
+        <small>LONG</small>
+      </span>
+      <span className="indicator-status-side">
+        <i role="img" className={`indicator-status-dot ${dotState(status.short_passed)}`} aria-label={`Short ${dotState(status.short_passed)}`} />
+        <small>SHORT</small>
+      </span>
+    </div>
+  );
+}
+
+function formatBotPrice(price?: number | null): string {
+  return price && Number.isFinite(price) && price > 0
+    ? price.toLocaleString(undefined, { maximumSignificantDigits: 9 })
+    : "—";
+}
+
+function formatIndicatorLabel(label: string): string {
+  return label.replace(/(\.\d*?[1-9])0+$/, "$1").replace(/\.0+$/, "");
+}
+
+function formatIndicatorStatusTime(value?: string | null): string {
+  if (!value) return "No check yet";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "No check yet";
+  return `Checked ${new Intl.DateTimeFormat(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  }).format(date)}`;
 }
 
 type BitunixTicker = {
@@ -1340,6 +1474,59 @@ type MarketCandleResponse = {
   }> | null;
 };
 
+type ChartPriceLevel = {
+  price: number;
+  label: string;
+  direction: "long" | "short";
+  kind: "entry" | "take-profit";
+};
+
+function getGridPriceLevels(bot: BotConfig): ChartPriceLevel[] {
+  const takeProfitFraction = (bot.take_profit_percentage ?? 0) / 100;
+  if (!Number.isFinite(takeProfitFraction) || takeProfitFraction <= 0 || takeProfitFraction >= 1) return [];
+  const levels: ChartPriceLevel[] = [];
+
+  for (const direction of ["long", "short"] as const) {
+    const isLong = direction === "long";
+    const entries = (isLong ? bot.long_entry_prices : bot.short_entry_prices)
+      ?.filter((price) => Number.isFinite(price) && price > 0) ?? [];
+    const lastPrice = isLong ? bot.lastLongEntryPrice : bot.lastShortEntryPrice;
+    const knownEntries = entries.length
+      ? entries
+      : lastPrice && lastPrice > 0 ? [lastPrice] : [];
+    const tradeCount = isLong ? bot.longTradeCount ?? 0 : bot.shortTradeCount ?? 0;
+    knownEntries.forEach((price, index) => {
+      levels.push({
+        price,
+        label: `${isLong ? "L" : "S"}${index + 1} entry`,
+        direction,
+        kind: "entry",
+      });
+    });
+
+    if (bot.parameters?.take_profit_scope === "TRADE") {
+      knownEntries.forEach((price, index) => {
+        levels.push({
+          price: price * (isLong ? 1 + takeProfitFraction : 1 - takeProfitFraction),
+          label: `${isLong ? "L" : "S"}${index + 1} TP`,
+          direction,
+          kind: "take-profit",
+        });
+      });
+    } else {
+      const averageEntry = isLong ? bot.lastLongPrice : bot.lastShortPrice;
+      if (!averageEntry || !Number.isFinite(averageEntry) || averageEntry <= 0 || tradeCount <= 0) continue;
+      levels.push({
+        price: averageEntry * (isLong ? 1 + takeProfitFraction : 1 - takeProfitFraction),
+        label: `${isLong ? "Long" : "Short"} cycle TP`,
+        direction,
+        kind: "take-profit",
+      });
+    }
+  }
+  return levels;
+}
+
 const MARKET_CHART_RANGES = [
   { id: "1D", label: "1D", interval: "15m", intervalMs: 15 * 60_000, durationMs: 24 * 60 * 60_000 },
   { id: "5D", label: "5D", interval: "1h", intervalMs: 60 * 60_000, durationMs: 5 * 24 * 60 * 60_000 },
@@ -1354,7 +1541,7 @@ const MARKET_CHART_RANGES = [
 
 type MarketChartRangeId = (typeof MARKET_CHART_RANGES)[number]["id"];
 
-function MarketChart({ symbol }: { symbol: string }) {
+function MarketChart({ symbol, bot }: { symbol: string; bot: BotConfig | null }) {
   const [candles, setCandles] = useState<MarketCandle[]>([]);
   const [rangeId, setRangeId] = useState<MarketChartRangeId>("1M");
   const [viewStart, setViewStart] = useState(0);
@@ -1362,6 +1549,8 @@ function MarketChart({ symbol }: { symbol: string }) {
   const [loading, setLoading] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [expanded, setExpanded] = useState(true);
+  const [chartSource, setChartSource] = useState<"execution" | "tradingviewOrders" | "advanced">("tradingviewOrders");
+  const [showGridLevels, setShowGridLevels] = useState(false);
   const [dragging, setDragging] = useState(false);
   const loadedHistoryKey = useRef("");
   const dragState = useRef<{ pointerId: number; startX: number; startIndex: number } | null>(null);
@@ -1379,8 +1568,32 @@ function MarketChart({ symbol }: { symbol: string }) {
   const targetCandleCount = durationMs === null
     ? 1000
     : Math.min(1000, visibleCandleCount + 80);
-  const visibleCandles = candles.slice(viewStart, viewStart + visibleCandleCount);
+  const visibleCandles = useMemo(
+    () => candles.slice(viewStart, viewStart + visibleCandleCount),
+    [candles, viewStart, visibleCandleCount],
+  );
   const maxViewStart = Math.max(0, candles.length - visibleCandles.length);
+  const gridLevels = bot ? getGridPriceLevels(bot) : [];
+  const knownEntryCount = bot
+    ? (bot.long_entry_prices?.length || (bot.lastLongEntryPrice ? 1 : 0)) +
+      (bot.short_entry_prices?.length || (bot.lastShortEntryPrice ? 1 : 0))
+    : 0;
+  const takeProfitLevelCount = gridLevels.filter((level) => level.kind === "take-profit").length;
+  const expectedEntryCount = bot
+    ? (bot.longTradeCount ?? 0) + (bot.shortTradeCount ?? 0)
+    : 0;
+  const embeddedTradingViewSymbol = normalizedSymbol
+    ? `BINANCE:${normalizedSymbol}.P`
+    : "";
+  const tradingViewUrl = new URL("https://s.tradingview.com/widgetembed/");
+  tradingViewUrl.searchParams.set("symbol", embeddedTradingViewSymbol);
+  tradingViewUrl.searchParams.set("interval", "240");
+  tradingViewUrl.searchParams.set("theme", "dark");
+  tradingViewUrl.searchParams.set("style", "1");
+  tradingViewUrl.searchParams.set("locale", "en");
+  tradingViewUrl.searchParams.set("hide_top_toolbar", "0");
+  tradingViewUrl.searchParams.set("save_image", "0");
+  tradingViewUrl.searchParams.set("hideideas", "1");
 
   useEffect(() => {
     if (!expanded) {
@@ -1592,6 +1805,46 @@ function MarketChart({ symbol }: { symbol: string }) {
               {loading ? "Updating" : candles.length ? `${interval} · LIVE` : ""}
             </span>
           )}
+          {expanded && (
+            <div className="market-chart-source-toggle" aria-label="Chart source">
+              <button
+                type="button"
+                className={chartSource === "execution" ? "active" : ""}
+                aria-pressed={chartSource === "execution"}
+                onClick={() => setChartSource("execution")}
+              >
+                Execution
+              </button>
+              <button
+                type="button"
+                className={chartSource === "tradingviewOrders" ? "active" : ""}
+                aria-pressed={chartSource === "tradingviewOrders"}
+                onClick={() => setChartSource("tradingviewOrders")}
+              >
+                TV + Orders
+              </button>
+              <button
+                type="button"
+                className={chartSource === "advanced" ? "active" : ""}
+                aria-pressed={chartSource === "advanced"}
+                onClick={() => setChartSource("advanced")}
+              >
+                Advanced
+              </button>
+            </div>
+          )}
+          {expanded && chartSource !== "advanced" && (
+            <button
+              type="button"
+              className={`market-chart-toggle grid-level-toggle${showGridLevels ? " selected" : ""}`}
+              aria-pressed={showGridLevels}
+              disabled={!gridLevels.length}
+              onClick={() => setShowGridLevels((visible) => !visible)}
+            >
+              {showGridLevels ? "Hide grid levels" : "Show grid levels"}
+              <span aria-hidden="true">{showGridLevels ? "−" : "+"}</span>
+            </button>
+          )}
           <button
             type="button"
             className="market-chart-toggle"
@@ -1608,6 +1861,20 @@ function MarketChart({ symbol }: { symbol: string }) {
         <div id="market-chart-content">
           {!validSymbol ? (
             <div className="market-chart-message">Enter a futures symbol to preview its price chart.</div>
+          ) : chartSource === "advanced" ? (
+            <div className="tradingview-chart-frame">
+              <iframe
+                title={`${normalizedSymbol} TradingView chart`}
+                src={tradingViewUrl.toString()}
+                loading="lazy"
+                allowFullScreen
+                referrerPolicy="origin"
+              />
+              <div className="market-chart-footer">
+                <span>TradingView Advanced · Binance perpetual feed; app order overlays are available in TV + Orders</span>
+                <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView</a>
+              </div>
+            </div>
           ) : error && candles.length === 0 ? (
             <div className="market-chart-message error" role="alert">
               <span>{error}</span>
@@ -1616,18 +1883,38 @@ function MarketChart({ symbol }: { symbol: string }) {
           ) : candles.length ? (
             <>
               {error && <p className="market-chart-stale" role="status">Refresh failed. Showing the last loaded candles.</p>}
-              <CandlestickChart
-                candles={visibleCandles}
-                symbol={normalizedSymbol}
-                interval={interval}
-                rangeId={rangeId}
-                currentPrice={isAtPresent ? latest?.close ?? null : null}
-                dragging={dragging}
-                onPointerDown={handleChartPointerDown}
-                onPointerMove={handleChartPointerMove}
-                onPointerUp={handleChartPointerEnd}
-                onPointerCancel={handleChartPointerEnd}
-              />
+              {chartSource === "tradingviewOrders" ? (
+                <TradingViewOrdersChart
+                  candles={visibleCandles}
+                  symbol={normalizedSymbol}
+                  interval={interval}
+                  rangeId={rangeId}
+                  priceLevels={showGridLevels ? gridLevels : []}
+                />
+              ) : (
+                <CandlestickChart
+                  candles={visibleCandles}
+                  symbol={normalizedSymbol}
+                  interval={interval}
+                  rangeId={rangeId}
+                  priceLevels={showGridLevels ? gridLevels : []}
+                  currentPrice={isAtPresent ? latest?.close ?? null : null}
+                  dragging={dragging}
+                  onPointerDown={handleChartPointerDown}
+                  onPointerMove={handleChartPointerMove}
+                  onPointerUp={handleChartPointerEnd}
+                  onPointerCancel={handleChartPointerEnd}
+                />
+              )}
+              {showGridLevels && bot && expectedEntryCount > 0 && (
+                <p className="market-chart-levels-note" role="status">
+                  {knownEntryCount >= expectedEntryCount
+                    ? takeProfitLevelCount
+                      ? `Showing all ${expectedEntryCount} current entries and ${takeProfitLevelCount} take-profit levels.`
+                      : `Showing all ${expectedEntryCount} current entries; take-profit lines are not available until the live average entry price is synced.`
+                    : `Showing ${knownEntryCount} of ${expectedEntryCount} known entries. Older entry prices are not available yet.`}
+                </p>
+              )}
               <div className="market-chart-range-bar" aria-label="Chart date range">
                 {MARKET_CHART_RANGES.map((range) => (
                   <button
@@ -1643,8 +1930,8 @@ function MarketChart({ symbol }: { symbol: string }) {
                 <span className="market-chart-range-interval">{interval} candles</span>
               </div>
               <div className="market-chart-footer">
-                <span>{visibleCandles.length} candles · drag chart to pan</span>
-                <span>Public market data · visual reference only</span>
+                <span>{visibleCandles.length} candles · {chartSource === "tradingviewOrders" ? "scroll or drag to pan" : "drag chart to pan"}</span>
+                <span>{chartSource === "tradingviewOrders" ? "TradingView Lightweight Charts · Bitunix futures feed" : "Public Bitunix market data · visual reference only"}</span>
               </div>
             </>
           ) : (
@@ -1660,11 +1947,164 @@ function MarketChart({ symbol }: { symbol: string }) {
   );
 }
 
+function TradingViewOrdersChart({
+  candles,
+  symbol,
+  interval,
+  rangeId,
+  priceLevels,
+}: {
+  candles: MarketCandle[];
+  symbol: string;
+  interval: string;
+  rangeId: MarketChartRangeId;
+  priceLevels: ChartPriceLevel[];
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const chartRef = useRef<IChartApi | null>(null);
+  const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
+  const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+  const priceLinesRef = useRef<IPriceLine[]>([]);
+  const priceLevelsRef = useRef(priceLevels);
+  priceLevelsRef.current = priceLevels;
+  const fittedRangeRef = useRef("");
+  const rangeKey = `${symbol}:${rangeId}`;
+  const candleKey = candles.length
+    ? `${candles.length}:${candles[0].time}:${candles.at(-1)?.time}:${candles.at(-1)?.open}:${candles.at(-1)?.high}:${candles.at(-1)?.low}:${candles.at(-1)?.close}:${candles.at(-1)?.quoteVolume}`
+    : "";
+  const levelsKey = priceLevels.map((level) => `${level.label}:${level.price}:${level.kind}`).join("|");
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const chart = createChart(container, {
+      autoSize: true,
+      layout: {
+        background: { type: ColorType.Solid, color: "#0e1014" },
+        textColor: "#9298a3",
+        fontFamily: "'DM Mono', monospace",
+      },
+      grid: {
+        vertLines: { color: "#1c1f25" },
+        horzLines: { color: "#1c1f25" },
+      },
+      rightPriceScale: { borderColor: "#30343c" },
+      timeScale: { borderColor: "#30343c", timeVisible: true, rightOffset: 8 },
+      crosshair: {
+        vertLine: { color: "#545b66" },
+        horzLine: { color: "#545b66" },
+      },
+    });
+    const candleSeries = chart.addSeries(CandlestickSeries, {
+      upColor: "#2bc993",
+      downColor: "#ed6a70",
+      borderUpColor: "#2bc993",
+      borderDownColor: "#ed6a70",
+      wickUpColor: "#2bc993",
+      wickDownColor: "#ed6a70",
+    });
+    const volumeSeries = chart.addSeries(HistogramSeries, {
+      priceScaleId: "",
+      priceFormat: { type: "volume" },
+      lastValueVisible: false,
+      priceLineVisible: false,
+    });
+    volumeSeries.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+
+    chartRef.current = chart;
+    candleSeriesRef.current = candleSeries;
+    volumeSeriesRef.current = volumeSeries;
+
+    return () => {
+      chart.remove();
+      chartRef.current = null;
+      candleSeriesRef.current = null;
+      volumeSeriesRef.current = null;
+      priceLinesRef.current = [];
+    };
+  }, []);
+
+  useEffect(() => {
+    const chart = chartRef.current;
+    const candleSeries = candleSeriesRef.current;
+    const volumeSeries = volumeSeriesRef.current;
+    if (!chart || !candleSeries || !volumeSeries || candles.length === 0) return;
+
+    const previousRange = chart.timeScale().getVisibleLogicalRange();
+    const rangeChanged = fittedRangeRef.current !== rangeKey;
+    candleSeries.setData(candles.map((candle) => ({
+      time: Math.floor(candle.time / 1000) as UTCTimestamp,
+      open: candle.open,
+      high: candle.high,
+      low: candle.low,
+      close: candle.close,
+    })));
+    volumeSeries.setData(candles.map((candle) => ({
+      time: Math.floor(candle.time / 1000) as UTCTimestamp,
+      value: candle.quoteVolume,
+      color: candle.close >= candle.open ? "#2bc99355" : "#ed6a7055",
+    })));
+    if (rangeChanged) {
+      chart.timeScale().fitContent();
+      fittedRangeRef.current = rangeKey;
+    } else if (previousRange) {
+      chart.timeScale().setVisibleLogicalRange(previousRange);
+    }
+  }, [candles, candleKey, rangeKey]);
+
+  useEffect(() => {
+    const candleSeries = candleSeriesRef.current;
+    if (!candleSeries) return;
+
+    candleSeries.applyOptions({
+      autoscaleInfoProvider: (baseImplementation: Parameters<AutoscaleInfoProvider>[0]) => {
+        const autoscaleInfo = baseImplementation();
+        const levels = priceLevelsRef.current;
+        if (!autoscaleInfo?.priceRange || levels.length === 0) return autoscaleInfo;
+
+        const prices = levels.map((level) => level.price);
+        const minValue = Math.min(autoscaleInfo.priceRange.minValue, ...prices);
+        const maxValue = Math.max(autoscaleInfo.priceRange.maxValue, ...prices);
+        const padding = (maxValue - minValue) * 0.03;
+        return {
+          ...autoscaleInfo,
+          priceRange: {
+            ...autoscaleInfo.priceRange,
+            minValue: Math.max(0, minValue - padding),
+            maxValue: maxValue + padding,
+          },
+        };
+      },
+    });
+    priceLinesRef.current.forEach((line) => candleSeries.removePriceLine(line));
+    priceLinesRef.current = priceLevelsRef.current.map((level) => candleSeries.createPriceLine({
+      price: level.price,
+      color: level.direction === "long" ? "#22c58b" : "#f06469",
+      lineWidth: 1,
+      lineStyle: level.kind === "take-profit" ? LineStyle.Dotted : LineStyle.Dashed,
+      lineVisible: true,
+      axisLabelVisible: true,
+      title: level.label,
+    }));
+  }, [levelsKey]);
+
+  return (
+    <div
+      ref={containerRef}
+      className="tradingview-orders-chart"
+      role="img"
+      aria-label={`${symbol} ${interval} chart with TradingView grid order overlays`}
+    />
+  );
+}
+
 function CandlestickChart({
   candles,
   symbol,
   interval,
   rangeId,
+  priceLevels,
   currentPrice,
   dragging,
   onPointerDown,
@@ -1676,6 +2116,7 @@ function CandlestickChart({
   symbol: string;
   interval: string;
   rangeId: MarketChartRangeId;
+  priceLevels: ChartPriceLevel[];
   currentPrice: number | null;
   dragging: boolean;
   onPointerDown: (event: ReactPointerEvent<SVGSVGElement>) => void;
@@ -1692,8 +2133,9 @@ function CandlestickChart({
   const top = 8;
   const priceBottom = 297;
   const volumeBottom = 350;
-  const dataMinPrice = Math.min(...candles.map((candle) => candle.low), ...(currentPrice ? [currentPrice] : []));
-  const dataMaxPrice = Math.max(...candles.map((candle) => candle.high), ...(currentPrice ? [currentPrice] : []));
+  const levelPrices = priceLevels.map((level) => level.price);
+  const dataMinPrice = Math.min(...candles.map((candle) => candle.low), ...(currentPrice ? [currentPrice] : []), ...levelPrices);
+  const dataMaxPrice = Math.max(...candles.map((candle) => candle.high), ...(currentPrice ? [currentPrice] : []), ...levelPrices);
   const dataPriceRange = dataMaxPrice - dataMinPrice || dataMaxPrice * 0.001 || 1;
   const minPrice = Math.max(0, dataMinPrice - dataPriceRange * 0.02);
   const maxPrice = dataMaxPrice + dataPriceRange * 0.02;
@@ -1797,6 +2239,16 @@ function CandlestickChart({
             <text className="chart-axis-label chart-time-label" x={x} y={382} textAnchor="middle">
               {tick.label}
             </text>
+          </g>
+        );
+      })}
+      {priceLevels.map((level) => {
+        const y = yForPrice(level.price);
+        const color = level.direction === "long" ? "long" : "short";
+        return (
+          <g className={`chart-grid-level ${color} ${level.kind}`} key={`${level.label}-${level.price}`}>
+            <line x1={left} x2={right} y1={y} y2={y} />
+            <text x={left + 5} y={y - 4}>{level.label}</text>
           </g>
         );
       })}
@@ -1990,7 +2442,7 @@ function BotEditor({
           disabled={Boolean(bot) || saving}
         />
       </label>
-      <MarketChart symbol={symbol} />
+      <MarketChart symbol={symbol} bot={bot} />
       <div className="field-grid">
         <label className="field">
           Trading side

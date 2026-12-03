@@ -11,6 +11,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -162,12 +163,14 @@ class BotConfigControllerTests {
         var authentication = new UsernamePasswordAuthenticationToken(
                 "worker-service", null, List.of(new SimpleGrantedAuthority("ROLE_WORKER")));
         var request = new WorkerSessionsController.CycleStateUpdate(
-                user.getEmail(), "SOLUSDT", 67.5, 3, 0.0, 0);
+                user.getEmail(), "SOLUSDT", 67.5, 3, 0.0, 0, 68.5, 0.0,
+                List.of(70.0, 68.5, 67.5), List.of());
 
         var response = controller.updateCycleState(request, authentication);
 
         assertEquals(204, response.getStatusCode().value());
         assertEquals(67.5, config.getLastLongEntryPrice(), 0.00001);
+        assertEquals(68.5, config.getLastLongPrice(), 0.00001);
         assertEquals(3, config.getLongTradeCount());
         assertEquals(0.0, config.getLastShortEntryPrice(), 0.00001);
         assertEquals(0, config.getShortTradeCount());
@@ -183,7 +186,55 @@ class BotConfigControllerTests {
         var authentication = new UsernamePasswordAuthenticationToken(
                 "worker-service", null, List.of(new SimpleGrantedAuthority("ROLE_WORKER")));
         var request = new WorkerSessionsController.CycleStateUpdate(
-                "user@example.com", "SOLUSDT", 0.0, 1, 0.0, 0);
+                "user@example.com", "SOLUSDT", 0.0, 1, 0.0, 0, 0.0, 0.0,
+                List.of(), List.of());
+
+        var response = controller.updateCycleState(request, authentication);
+
+        assertEquals(400, response.getStatusCode().value());
+        verify(configs, org.mockito.Mockito.never()).save(org.mockito.ArgumentMatchers.any(BotConfig.class));
+    }
+
+    @Test
+    void workerPersistsPerIndicatorDirectionStatus() {
+        BotConfigRepository configs = mock(BotConfigRepository.class);
+        AppUserRepository users = mock(AppUserRepository.class);
+        EncryptionService encryption = mock(EncryptionService.class);
+        AppUser user = new AppUser("user@example.com", "password-hash");
+        BotConfig config = new BotConfig();
+        config.setSymbol("SOLUSDT");
+        when(users.findByEmail(user.getEmail())).thenReturn(Optional.of(user));
+        when(configs.findByUserAndSymbol(user, "SOLUSDT")).thenReturn(Optional.of(config));
+        when(configs.save(config)).thenReturn(config);
+
+        WorkerSessionsController controller = new WorkerSessionsController(users, configs, encryption);
+        var authentication = new UsernamePasswordAuthenticationToken(
+                "worker-service", null, List.of(new SimpleGrantedAuthority("ROLE_WORKER")));
+        var request = new WorkerSessionsController.IndicatorStateUpdate(
+                user.getEmail(), "SOLUSDT",
+                List.of(new WorkerSessionsController.IndicatorStatus("RSI", "RSI 14", "1h",
+                        true, true, false)));
+
+        var response = controller.updateIndicatorState(request, authentication);
+
+        assertEquals(204, response.getStatusCode().value());
+        assertEquals(true, config.getIndicatorStatuses().get(0).get("long_passed"));
+        assertEquals(false, config.getIndicatorStatuses().get(0).get("short_passed"));
+        assertNotNull(config.getIndicatorStatusUpdatedAt());
+        verify(configs).save(config);
+    }
+
+    @Test
+    void workerRejectsEntryHistoryThatDoesNotMatchItsLastEntry() {
+        BotConfigRepository configs = mock(BotConfigRepository.class);
+        AppUserRepository users = mock(AppUserRepository.class);
+        EncryptionService encryption = mock(EncryptionService.class);
+        WorkerSessionsController controller = new WorkerSessionsController(users, configs, encryption);
+        var authentication = new UsernamePasswordAuthenticationToken(
+                "worker-service", null, List.of(new SimpleGrantedAuthority("ROLE_WORKER")));
+        var request = new WorkerSessionsController.CycleStateUpdate(
+                "user@example.com", "SOLUSDT", 67.5, 2, 0.0, 0,
+                68.5, 0.0, List.of(70.0), List.of());
 
         var response = controller.updateCycleState(request, authentication);
 

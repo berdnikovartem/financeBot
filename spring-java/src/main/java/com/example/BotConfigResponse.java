@@ -12,14 +12,20 @@ public class BotConfigResponse {
     private double trade_quantity;
     private double last_long_entry_price;
     private double last_short_entry_price;
+    private double long_average_entry_price;
+    private double short_average_entry_price;
     private int long_trade_count;
     private int short_trade_count;
+    private List<Double> long_entry_prices;
+    private List<Double> short_entry_prices;
     private ParametersDto parameters;
 
     public BotConfigResponse(String symbol, boolean active, double price_step_percentage,
                              double take_profit_percentage, double trade_quantity,
                              Double last_long_entry_price, Double last_short_entry_price,
                              int long_trade_count, int short_trade_count,
+                             Double long_average_entry_price, Double short_average_entry_price,
+                             List<Double> long_entry_prices, List<Double> short_entry_prices,
                              ParametersDto parameters) {
         this.symbol = symbol;
         this.active = active;
@@ -30,6 +36,10 @@ public class BotConfigResponse {
         this.last_short_entry_price = last_short_entry_price == null ? 0.0 : last_short_entry_price;
         this.long_trade_count = long_trade_count;
         this.short_trade_count = short_trade_count;
+        this.long_average_entry_price = long_average_entry_price == null ? 0.0 : long_average_entry_price;
+        this.short_average_entry_price = short_average_entry_price == null ? 0.0 : short_average_entry_price;
+        this.long_entry_prices = long_entry_prices == null ? List.of() : long_entry_prices;
+        this.short_entry_prices = short_entry_prices == null ? List.of() : short_entry_prices;
         this.parameters = parameters;
     }
 
@@ -46,6 +56,14 @@ public class BotConfigResponse {
     public int getLongTradeCount() { return long_trade_count; }
     @JsonProperty("short_trade_count")
     public int getShortTradeCount() { return short_trade_count; }
+    @JsonProperty("long_average_entry_price")
+    public double getLongAverageEntryPrice() { return long_average_entry_price; }
+    @JsonProperty("short_average_entry_price")
+    public double getShortAverageEntryPrice() { return short_average_entry_price; }
+    @JsonProperty("long_entry_prices")
+    public List<Double> getLongEntryPrices() { return long_entry_prices; }
+    @JsonProperty("short_entry_prices")
+    public List<Double> getShortEntryPrices() { return short_entry_prices; }
     public ParametersDto getParameters() { return parameters; }
 
     public static class ParametersDto {

@@ -1,19 +1,21 @@
 #pragma once
+#include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 class MarketAnalyzer {
 private:
     static size_t WriteCallback(void* contents, size_t size, size_t nmemb, void* userp);
 
-    long long lastSignaledCandleOpen = 0;
+    std::unordered_map<std::string, long long> lastSignaledCandleOpen;
 
 public:
     MarketAnalyzer() = default;
 
     //method to get closing prices out of BINANCE exchange
     bool fetchClosingPrices(const std::string& symbol, const std::string& timeframe, int limit, std::vector<double>& closes_out);
-    bool fetchVolumeSurge(const std::string& symbol, const std::string& timeframe, double surge_multiplier);
+    std::optional<bool> fetchVolumeSurge(const std::string& symbol, const std::string& timeframe, double surge_multiplier);
 
     //method to calculate the RSI
     double calculateWildersRSI(const std::vector<double>& closes, int period);
@@ -26,5 +28,5 @@ public:
 
     // Intra-candle time check: returns true if 'thresholdSeconds' have elapsed since the candle started,
     // and ensures it only triggers once per unique candle.
-    bool sufficientTimePass(long long candleOpenTimeMs, int thresholdSeconds);
+    bool sufficientTimePass(const std::string& indicatorKey, long long candleOpenTimeMs, int thresholdSeconds);
 };

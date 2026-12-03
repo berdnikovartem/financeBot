@@ -40,30 +40,35 @@ bool MarketAnalyzer::fetchClosingPrices(const std::string& symbol, const std::st
     }
 }
 
-bool MarketAnalyzer::fetchVolumeSurge(const std::string& symbol, const std::string& timeframe, double surge_multiplier) {
+std::optional<bool> MarketAnalyzer::fetchVolumeSurge(const std::string& symbol, const std::string& timeframe, double surge_multiplier) {
     CURL* curl = curl_easy_init();
-    if (!curl) return false;
+    if (!curl) return std::nullopt;
     std::string buffer;
-    const std::string endpoint = "https://api.binance.com/api/v3/klines?symbol=" + symbol + "&interval=" + timeframe + "&limit=21";
+    const std::string endpoint = "https://api.binance.com/api/v3/klines?symbol=" + symbol + "&interval=" + timeframe + "&limit=22";
     curl_easy_setopt(curl, CURLOPT_URL, endpoint.c_str());
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, WriteCallback);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &buffer);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 5L);
     const CURLcode res = curl_easy_perform(curl);
+    long httpCode = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
     curl_easy_cleanup(curl);
-    if (res != CURLE_OK) return false;
+    if (res != CURLE_OK || httpCode != 200) return std::nullopt;
     try {
         const auto klines = json::parse(buffer);
+        if (!klines.is_array()) return std::nullopt;
         std::vector<double> volumes;
         for (const auto& kline : klines) {
             if (kline.is_array() && kline.size() > 5) volumes.push_back(std::stod(kline[5].get<std::string>()));
         }
-        if (volumes.size() < 2) return false;
-        const double average = std::accumulate(volumes.begin(), volumes.end() - 1, 0.0) / (volumes.size() - 1);
-        return volumeSurge(volumes.back(), average, surge_multiplier);
+        if (volumes.size() < 22) return std::nullopt;
+        const auto completedCandle = volumes.end() - 2;
+        const auto baselineStart = completedCandle - 20;
+        const double average = std::accumulate(baselineStart, completedCandle, 0.0) / 20.0;
+        return volumeSurge(*completedCandle, average, surge_multiplier);
     } catch (const std::exception& e) {
         std::cerr << "ERROR volume JSON parse for " << symbol << ": " << e.what() << std::endl;
-        return false;
+        return std::nullopt;
     }
 }
 
@@ -130,7 +135,7 @@ bool MarketAnalyzer::volumeSurge(double currentVolume, double averageVolume, dou
     return currentVolume >= (averageVolume * surgeMultiplier);
 }
 
-bool MarketAnalyzer::sufficientTimePass(long long candleOpenTimeMs, int thresholdSeconds) {
+bool MarketAnalyzer::sufficientTimePass(const std::string& indicatorKey, long long candleOpenTimeMs, int thresholdSeconds) {
     long long currentTimestampMs = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::system_clock::now().time_since_epoch()
     ).count();
@@ -138,8 +143,10 @@ bool MarketAnalyzer::sufficientTimePass(long long candleOpenTimeMs, int threshol
     long long elapsedMs = currentTimestampMs - candleOpenTimeMs;
     long long thresholdMs = thresholdSeconds * 1000LL;
 
-    if (elapsedMs >= thresholdMs && candleOpenTimeMs != lastSignaledCandleOpen) {
-        lastSignaledCandleOpen = candleOpenTimeMs; // Save it so we don't re-trigger
+    const auto previous = lastSignaledCandleOpen.find(indicatorKey);
+    if (elapsedMs >= thresholdMs &&
+        (previous == lastSignaledCandleOpen.end() || candleOpenTimeMs > previous->second)) {
+        lastSignaledCandleOpen[indicatorKey] = candleOpenTimeMs;
         return true;
     }
     return false;

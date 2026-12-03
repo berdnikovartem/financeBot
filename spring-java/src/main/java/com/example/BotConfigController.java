@@ -94,6 +94,10 @@ public class BotConfigController{
                         config.getLastShortEntryPrice(),
                         config.getLongTradeCount(),
                         config.getShortTradeCount(),
+                        config.getLastLongPrice(),
+                        config.getLastShortPrice(),
+                        config.getLongEntryPrices(),
+                        config.getShortEntryPrices(),
                         new BotConfigResponse.ParametersDto(
                                 config.getRsiPeriod(),
                                 config.getRsiOverbought(),

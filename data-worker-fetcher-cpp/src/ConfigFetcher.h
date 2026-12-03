@@ -2,6 +2,15 @@
 #include <string>
 #include <vector>
 
+struct IndicatorStatus {
+    std::string type;
+    std::string label;
+    std::string timeframe;
+    bool evaluated = false;
+    bool long_passed = false;
+    bool short_passed = false;
+};
+
 struct RsiConfig {
     int period = 14;
     double overbought = 70.0;
@@ -31,8 +40,12 @@ struct BotParams { //basic values
     double trade_quantity = 0.001;
     double last_long_entry_price = 0.0;
     double last_short_entry_price = 0.0;
+    double long_average_entry_price = 0.0;
+    double short_average_entry_price = 0.0;
     int long_trade_count = 0;
     int short_trade_count = 0;
+    std::vector<double> long_entry_prices;
+    std::vector<double> short_entry_prices;
 };
 
 struct WorkerSession {
@@ -56,5 +69,10 @@ public:
     bool fetchWorkerSessions(std::vector<WorkerSession>& sessions_out);
     bool persistCycleState(const std::string& email, const std::string& symbol,
                            double longLastEntryPrice, int longTradeCount,
-                           double shortLastEntryPrice, int shortTradeCount);
+                           double shortLastEntryPrice, int shortTradeCount,
+                           double longAverageEntryPrice, double shortAverageEntryPrice,
+                           const std::vector<double>& longEntryPrices,
+                           const std::vector<double>& shortEntryPrices);
+    bool persistIndicatorState(const std::string& email, const std::string& symbol,
+                               const std::vector<IndicatorStatus>& statuses);
 };
