@@ -1,4 +1,7 @@
 #include "MarketAnalyzer.h"
+#include <algorithm>
+#include <cmath>
+#include <chrono>
 #include <iostream>
 #include <numeric>
 #include <curl/curl.h>
@@ -110,24 +113,30 @@ double MarketAnalyzer::calculateWildersRSI(const std::vector<double>& closes, in
 }
 
 bool MarketAnalyzer::hammerPattern(double open, double high, double low, double close, bool side, double multiplier) {
+    if (!std::isfinite(open) || !std::isfinite(high) || !std::isfinite(low) ||
+        !std::isfinite(close) || !std::isfinite(multiplier) || multiplier <= 0.0 ||
+        high <= low || open < low || open > high || close < low || close > high) {
+        return false;
+    }
+
     double body = std::abs(open - close);
     double upperShadow = high - std::max(open, close);
     double lowerShadow = std::min(open, close) - low;
     double totalCandleSize = high - low;
 
-    if (totalCandleSize == 0) return false;
+    if (body <= 0.0) return false;
 
     if (side) {
-        // Bullish Hammer
-        bool longLowerShadow = lowerShadow >= (multiplier * body);
-        //bool tinyUpperShadow = upperShadow <= (0.10 * totalCandleSize);
-        return longLowerShadow; //&& tinyUpperShadow;
-    } else {
-        // Bearish Shooting Star
-        bool longUpperShadow = upperShadow >= (multiplier * body);
-        //bool tinyLowerShadow = lowerShadow <= (0.10 * totalCandleSize);
-        return longUpperShadow; //&& tinyLowerShadow;
+        const bool bodyInUpperThird = std::min(open, close) >= low + (2.0 * totalCandleSize / 3.0);
+        const bool longLowerShadow = lowerShadow >= multiplier * body;
+        const bool smallUpperShadow = upperShadow <= 0.1 * totalCandleSize;
+        return bodyInUpperThird && longLowerShadow && smallUpperShadow;
     }
+
+    const bool bodyInLowerThird = std::max(open, close) <= low + (totalCandleSize / 3.0);
+    const bool longUpperShadow = upperShadow >= multiplier * body;
+    const bool smallLowerShadow = lowerShadow <= 0.1 * totalCandleSize;
+    return bodyInLowerThird && longUpperShadow && smallLowerShadow;
 }
 
 bool MarketAnalyzer::volumeSurge(double currentVolume, double averageVolume, double surgeMultiplier) {
@@ -135,7 +144,8 @@ bool MarketAnalyzer::volumeSurge(double currentVolume, double averageVolume, dou
     return currentVolume >= (averageVolume * surgeMultiplier);
 }
 
-bool MarketAnalyzer::sufficientTimePass(const std::string& indicatorKey, long long candleOpenTimeMs, int thresholdSeconds) {
+bool MarketAnalyzer::isCandleReady(const std::string& indicatorKey, long long candleOpenTimeMs,
+                                   int thresholdSeconds) const {
     long long currentTimestampMs = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::system_clock::now().time_since_epoch()
     ).count();
@@ -143,11 +153,15 @@ bool MarketAnalyzer::sufficientTimePass(const std::string& indicatorKey, long lo
     long long elapsedMs = currentTimestampMs - candleOpenTimeMs;
     long long thresholdMs = thresholdSeconds * 1000LL;
 
-    const auto previous = lastSignaledCandleOpen.find(indicatorKey);
-    if (elapsedMs >= thresholdMs &&
-        (previous == lastSignaledCandleOpen.end() || candleOpenTimeMs > previous->second)) {
-        lastSignaledCandleOpen[indicatorKey] = candleOpenTimeMs;
-        return true;
+    const auto previous = lastAttemptedCandleOpen.find(indicatorKey);
+    return elapsedMs >= thresholdMs &&
+           (previous == lastAttemptedCandleOpen.end() || candleOpenTimeMs > previous->second);
+}
+
+void MarketAnalyzer::markCandleSignalAttempted(const std::string& indicatorKey,
+                                               long long candleOpenTimeMs) {
+    const auto previous = lastAttemptedCandleOpen.find(indicatorKey);
+    if (previous == lastAttemptedCandleOpen.end() || candleOpenTimeMs > previous->second) {
+        lastAttemptedCandleOpen[indicatorKey] = candleOpenTimeMs;
     }
-    return false;
 }

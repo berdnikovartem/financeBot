@@ -8,7 +8,7 @@ class MarketAnalyzer {
 private:
     static size_t WriteCallback(void* contents, size_t size, size_t nmemb, void* userp);
 
-    std::unordered_map<std::string, long long> lastSignaledCandleOpen;
+    std::unordered_map<std::string, long long> lastAttemptedCandleOpen;
 
 public:
     MarketAnalyzer() = default;
@@ -26,7 +26,7 @@ public:
     // Volume surge recognition
     bool volumeSurge(double currentVolume, double averageVolume, double surgeMultiplier = 1.5);
 
-    // Intra-candle time check: returns true if 'thresholdSeconds' have elapsed since the candle started,
-    // and ensures it only triggers once per unique candle.
-    bool sufficientTimePass(const std::string& indicatorKey, long long candleOpenTimeMs, int thresholdSeconds);
+    bool isCandleReady(const std::string& indicatorKey, long long candleOpenTimeMs,
+                       int thresholdSeconds) const;
+    void markCandleSignalAttempted(const std::string& indicatorKey, long long candleOpenTimeMs);
 };

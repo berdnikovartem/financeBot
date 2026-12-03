@@ -8,6 +8,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <functional>
 #include <curl/curl.h>
 #include <pqxx/pqxx>
 #include <nlohmann/json.hpp>
@@ -76,6 +77,12 @@ struct PositionState {
     std::vector<double> entry_prices;
 };
 
+struct HammerCandleGate {
+    std::string indicator_key;
+    long long candle_open_time_ms;
+    int threshold_seconds;
+};
+
 using PositionBook = std::unordered_map<std::string, PositionState>;
 
 bool persistCycleState(ConfigFetcher& configFetcher, const std::string& email,
@@ -95,7 +102,8 @@ bool persistCycleState(ConfigFetcher& configFetcher, const std::string& email,
 bool executeOrderAndNotify(BitunixExchange& exchange, const std::string& session_email,
                            const BotParams& bot, const std::string& side,
                            const std::string& signal_type, double rsi, double close_price,
-                           PositionBook& positions, ConfigFetcher& configFetcher) {
+                           PositionBook& positions, ConfigFetcher& configFetcher,
+                           const std::function<void()>& onOrderAttempt) {
     if (bot.trading_side != "BOTH" && bot.trading_side != "LONG" && bot.trading_side != "SHORT") {
         std::cerr << " [ERROR] Invalid trading_side for " << bot.symbol
                   << "; refusing entry because allowed side is unknown." << std::endl;
@@ -156,6 +164,7 @@ bool executeOrderAndNotify(BitunixExchange& exchange, const std::string& session
     const double target_price = position_side == "LONG"
             ? take_profit_basis * (1.0 + bot.take_profit_pct)
             : take_profit_basis * (1.0 - bot.take_profit_pct);
+    onOrderAttempt();
     const bool success = exchange.placeOrder(bot.symbol, order_side, position_side, "OPEN", quantity);
 
     if (success) {
@@ -412,7 +421,7 @@ int main() {
 
                 bool all_bullish_hammers = bot.hammer_indicators.empty();
                 bool all_bearish_hammers = bot.hammer_indicators.empty();
-                bool any_hammer_candle_new = bot.hammer_indicators.empty();
+                std::vector<HammerCandleGate> hammer_candle_gates;
                 for (std::size_t index = 0; index < bot.hammer_indicators.size(); ++index) {
                     const auto& hammer = bot.hammer_indicators[index];
                     bool bullish_hammer = false;
@@ -450,8 +459,8 @@ int main() {
                                 const std::string indicator_key =
                                         strategy_key + ":hammer:" + hammer.timeframe + ":" +
                                         std::to_string(index);
-                                any_hammer_candle_new = market_analyzer.sufficientTimePass(
-                                        indicator_key, open_time_ms, threshold_seconds) || any_hammer_candle_new;
+                                hammer_candle_gates.push_back({
+                                        indicator_key, open_time_ms, threshold_seconds});
                             }
                         } catch (const std::exception& e) {
                             std::cerr << "       -> [ERROR] Failed to parse closed candle: "
@@ -470,34 +479,58 @@ int main() {
                               << bot.symbol << "." << std::endl;
                 }
 
-                const bool long_signal = signal_rsi >= 0.0 && all_rsi_valid &&
+                const bool long_conditions_passed = signal_rsi >= 0.0 && all_rsi_valid &&
                         (bot.trading_side == "LONG" || bot.trading_side == "BOTH") &&
-                        is_oversold && all_volume_surges && all_bullish_hammers && any_hammer_candle_new;
-                const bool short_signal = signal_rsi >= 0.0 && all_rsi_valid &&
+                        is_oversold && all_volume_surges && all_bullish_hammers;
+                const bool short_conditions_passed = signal_rsi >= 0.0 && all_rsi_valid &&
                         (bot.trading_side == "SHORT" || bot.trading_side == "BOTH") &&
-                        is_overbought && all_volume_surges && all_bearish_hammers && any_hammer_candle_new;
+                        is_overbought && all_volume_surges && all_bearish_hammers;
+                bool any_hammer_candle_ready = bot.hammer_indicators.empty();
+                for (const auto& gate : hammer_candle_gates) {
+                    any_hammer_candle_ready = market_analyzer.isCandleReady(
+                            gate.indicator_key, gate.candle_open_time_ms, gate.threshold_seconds) ||
+                            any_hammer_candle_ready;
+                }
+                const bool long_signal = long_conditions_passed && any_hammer_candle_ready;
+                const bool short_signal = short_conditions_passed && any_hammer_candle_ready;
+                const auto markHammerCandleAttempt = [&]() {
+                    for (const auto& gate : hammer_candle_gates) {
+                        market_analyzer.markCandleSignalAttempted(
+                                gate.indicator_key, gate.candle_open_time_ms);
+                    }
+                };
                 const char* volume_status = bot.volume_indicators.empty()
                         ? "disabled" : all_volume_surges ? "yes" : "no";
                 const char* bullish_hammer_status = bot.hammer_indicators.empty()
                         ? "disabled" : all_bullish_hammers ? "yes" : "no";
                 const char* bearish_hammer_status = bot.hammer_indicators.empty()
                         ? "disabled" : all_bearish_hammers ? "yes" : "no";
+                const char* hammer_candle_status = bot.hammer_indicators.empty()
+                        ? "disabled" : hammer_candle_gates.empty()
+                                ? "unavailable" : any_hammer_candle_ready
+                                        ? "ready" : "already attempted or waiting";
                 std::cout << "       -> Conditions: long_rsi=" << (is_oversold ? "yes" : "no")
                           << ", short_rsi=" << (is_overbought ? "yes" : "no")
                           << ", volume=" << volume_status
                           << ", bullish_hammer=" << bullish_hammer_status
                           << ", bearish_hammer=" << bearish_hammer_status
+                          << ", hammer_candle=" << hammer_candle_status
                           << std::endl;
                 if (long_signal) {
                     std::cout << " [SIGNAL - BUY] " << bot.symbol << " All configured indicators are bullish." << std::endl;
                     executeOrderAndNotify(exchange, session.email, bot, "BUY",
                                           "All configured indicators bullish", signal_rsi,
-                                          last_close, positions, config_fetcher);
+                                          last_close, positions, config_fetcher,
+                                          markHammerCandleAttempt);
                 } else if (short_signal) {
                     std::cout << " [SIGNAL - SELL] " << bot.symbol << " All configured indicators are bearish." << std::endl;
                     executeOrderAndNotify(exchange, session.email, bot, "SELL",
                                           "All configured indicators bearish", signal_rsi,
-                                          last_close, positions, config_fetcher);
+                                          last_close, positions, config_fetcher,
+                                          markHammerCandleAttempt);
+                } else if (long_conditions_passed || short_conditions_passed) {
+                    std::cout << "       -> Indicator conditions pass; waiting for a fresh eligible hammer candle."
+                              << std::endl;
                 } else if (!all_rsi_valid) {
                     std::cerr << "       -> [WARNING] No valid values for every configured RSI indicator." << std::endl;
                 } else {

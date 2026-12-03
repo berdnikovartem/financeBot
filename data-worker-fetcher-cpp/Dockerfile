@@ -14,7 +14,8 @@ WORKDIR /worker
 
 COPY CMakeLists.txt .
 COPY src/ ./src/
-RUN cmake . && make
+COPY tests/ ./tests/
+RUN cmake . && make && ctest --output-on-failure
 
 FROM ubuntu:22.04 AS runtime
 ENV DEBIAN_FRONTEND=noninteractive

@@ -24,3 +24,18 @@ target_link_libraries(crypto_worker
         OpenSSL::SSL
         OpenSSL::Crypto
 )
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(market_analyzer_tests
+            tests/MarketAnalyzerTests.cpp
+            src/MarketAnalyzer.cpp
+    )
+    target_include_directories(market_analyzer_tests PRIVATE src)
+    target_link_libraries(market_analyzer_tests
+            PRIVATE
+            nlohmann_json::nlohmann_json
+            CURL::libcurl
+    )
+    add_test(NAME market_analyzer_tests COMMAND market_analyzer_tests)
+endif()
