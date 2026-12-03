@@ -205,6 +205,10 @@ function App() {
     }
   }
 
+  const liveSelectedBot = selectedBot
+    ? bots.find((bot) => bot.id === selectedBot.id) ?? selectedBot
+    : null;
+
   if (loading) return email ? <AppSkeleton /> : <LoadingScreen />;
   if (!email)
     return (
@@ -278,6 +282,7 @@ function App() {
           <BotsView
             bots={bots}
             selectedBot={selectedBot}
+            liveBot={liveSelectedBot}
             initialSymbol={newStrategySymbol}
             hasBotsError={Boolean(botsError)}
             onSelect={setSelectedBot}
@@ -1254,6 +1259,7 @@ function PageHeader({
 function BotsView({
   bots,
   selectedBot,
+  liveBot,
   initialSymbol,
   hasBotsError,
   onSelect,
@@ -1263,6 +1269,7 @@ function BotsView({
 }: {
   bots: BotConfig[];
   selectedBot: BotConfig | null;
+  liveBot: BotConfig | null;
   initialSymbol: string | null;
   hasBotsError: boolean;
   onSelect: (bot: BotConfig | null) => void;
@@ -1400,6 +1407,7 @@ function BotsView({
         {selectedBot || newBot ? (
           <BotEditor
             bot={selectedBot}
+            chartBot={liveBot}
             initialSymbol={draftSymbol}
             onSave={onSave}
             onDelete={onDelete}
@@ -1478,12 +1486,13 @@ type ChartPriceLevel = {
   price: number;
   label: string;
   direction: "long" | "short";
-  kind: "entry" | "take-profit";
+  kind: "entry" | "take-profit" | "step-trigger";
 };
 
 function getGridPriceLevels(bot: BotConfig): ChartPriceLevel[] {
   const takeProfitFraction = (bot.take_profit_percentage ?? 0) / 100;
-  if (!Number.isFinite(takeProfitFraction) || takeProfitFraction <= 0 || takeProfitFraction >= 1) return [];
+  const hasValidTakeProfit =
+    Number.isFinite(takeProfitFraction) && takeProfitFraction > 0 && takeProfitFraction < 1;
   const levels: ChartPriceLevel[] = [];
 
   for (const direction of ["long", "short"] as const) {
@@ -1494,7 +1503,6 @@ function getGridPriceLevels(bot: BotConfig): ChartPriceLevel[] {
     const knownEntries = entries.length
       ? entries
       : lastPrice && lastPrice > 0 ? [lastPrice] : [];
-    const tradeCount = isLong ? bot.longTradeCount ?? 0 : bot.shortTradeCount ?? 0;
     knownEntries.forEach((price, index) => {
       levels.push({
         price,
@@ -1503,6 +1511,22 @@ function getGridPriceLevels(bot: BotConfig): ChartPriceLevel[] {
         kind: "entry",
       });
     });
+
+    const stepFraction = (bot.price_step_percentage ?? 0) / 100;
+    const lastEntry = lastPrice && Number.isFinite(lastPrice) && lastPrice > 0
+      ? lastPrice
+      : knownEntries.at(-1);
+    if (knownEntries.length && Number.isFinite(stepFraction) && stepFraction > 0 && stepFraction < 1 &&
+        lastEntry && lastEntry > 0) {
+      levels.push({
+        price: lastEntry * (isLong ? 1 - stepFraction : 1 + stepFraction),
+        label: `Next ${isLong ? "L" : "S"} step`,
+        direction,
+        kind: "step-trigger",
+      });
+    }
+
+    if (!hasValidTakeProfit) continue;
 
     if (bot.parameters?.take_profit_scope === "TRADE") {
       knownEntries.forEach((price, index) => {
@@ -1514,8 +1538,11 @@ function getGridPriceLevels(bot: BotConfig): ChartPriceLevel[] {
         });
       });
     } else {
-      const averageEntry = isLong ? bot.lastLongPrice : bot.lastShortPrice;
-      if (!averageEntry || !Number.isFinite(averageEntry) || averageEntry <= 0 || tradeCount <= 0) continue;
+      const savedAverage = isLong ? bot.lastLongPrice : bot.lastShortPrice;
+      const averageEntry = savedAverage && Number.isFinite(savedAverage) && savedAverage > 0
+        ? savedAverage
+        : knownEntries.reduce((total, price) => total + price, 0) / knownEntries.length;
+      if (!knownEntries.length || !Number.isFinite(averageEntry) || averageEntry <= 0) continue;
       levels.push({
         price: averageEntry * (isLong ? 1 + takeProfitFraction : 1 - takeProfitFraction),
         label: `${isLong ? "Long" : "Short"} cycle TP`,
@@ -1539,7 +1566,101 @@ const MARKET_CHART_RANGES = [
   { id: "ALL", label: "All", interval: "1w", intervalMs: 7 * 24 * 60 * 60_000, durationMs: null },
 ] as const;
 
+const LIVE_CANDLE_SOURCES: Record<string, { interval: string; limit: number }> = {
+  "15m": { interval: "1m", limit: 20 },
+  "1h": { interval: "1m", limit: 65 },
+  "4h": { interval: "5m", limit: 55 },
+  "12h": { interval: "15m", limit: 55 },
+  "1d": { interval: "15m", limit: 105 },
+  "1w": { interval: "1h", limit: 180 },
+};
+
 type MarketChartRangeId = (typeof MARKET_CHART_RANGES)[number]["id"];
+
+function getCurrentCandleStart(time: number, interval: string, intervalMs: number): number {
+  if (interval === "1w") {
+    const date = new Date(time);
+    const daysSinceMonday = (date.getUTCDay() + 6) % 7;
+    date.setUTCHours(0, 0, 0, 0);
+    date.setUTCDate(date.getUTCDate() - daysSinceMonday);
+    return date.getTime();
+  }
+  return Math.floor(time / intervalMs) * intervalMs;
+}
+
+async function fetchCurrentMarketCandle(
+  symbol: string,
+  interval: string,
+  intervalMs: number,
+  now: number,
+  signal: AbortSignal,
+): Promise<MarketCandle> {
+  const source = LIVE_CANDLE_SOURCES[interval];
+  if (!source) throw new Error(`No live candle source is configured for ${interval}.`);
+
+  const candleStart = getCurrentCandleStart(now, interval, intervalMs);
+  const candleQuery = new URLSearchParams({
+    symbol,
+    interval: source.interval,
+    limit: String(source.limit),
+    startTime: String(candleStart),
+    endTime: String(now),
+  });
+  const tickerQuery = new URLSearchParams({ symbol });
+  const [candlesResponse, tickerResponse] = await Promise.all([
+    fetch(`/market-data/kline?${candleQuery}`, { cache: "no-store", signal }),
+    fetch(`/market-data/tickers?${tickerQuery}`, { cache: "no-store", signal }),
+  ]);
+  if (!candlesResponse.ok || !tickerResponse.ok) {
+    const response = !candlesResponse.ok ? candlesResponse : tickerResponse;
+    throw new Error(`Bitunix live market data returned HTTP ${response.status}.`);
+  }
+
+  const [candleResult, tickerResult] = await Promise.all([
+    candlesResponse.json() as Promise<MarketCandleResponse>,
+    tickerResponse.json() as Promise<BitunixResponse<BitunixTicker>>,
+  ]);
+  if (candleResult.code !== 0 || !Array.isArray(candleResult.data) ||
+      tickerResult.code !== 0 || !Array.isArray(tickerResult.data)) {
+    throw new Error("Bitunix did not return valid live market data.");
+  }
+
+  const ticker = tickerResult.data.find((item) => item.symbol === symbol);
+  const livePrice = Number(ticker?.lastPrice);
+  if (!Number.isFinite(livePrice) || livePrice <= 0) {
+    throw new Error(`Bitunix did not return a valid live price for ${symbol}.`);
+  }
+
+  const currentCandles = candleResult.data
+    .map((candle) => ({
+      open: Number(candle.open),
+      high: Number(candle.high),
+      low: Number(candle.low),
+      close: Number(candle.close),
+      quoteVolume: Number(candle.quoteVol),
+      time: Number(candle.time),
+    }))
+    .filter((candle) =>
+      [candle.open, candle.high, candle.low, candle.close, candle.quoteVolume, candle.time].every(Number.isFinite)
+      && candle.time >= candleStart
+      && candle.time < now
+      && candle.open > 0
+      && candle.high > 0
+      && candle.low > 0
+      && candle.close > 0,
+    )
+    .sort((left, right) => left.time - right.time);
+  const open = currentCandles[0]?.open ?? livePrice;
+
+  return {
+    open,
+    high: Math.max(livePrice, open, ...currentCandles.map((candle) => candle.high)),
+    low: Math.min(livePrice, open, ...currentCandles.map((candle) => candle.low)),
+    close: livePrice,
+    quoteVolume: currentCandles.reduce((total, candle) => total + candle.quoteVolume, 0),
+    time: candleStart,
+  };
+}
 
 function MarketChart({ symbol, bot }: { symbol: string; bot: BotConfig | null }) {
   const [candles, setCandles] = useState<MarketCandle[]>([]);
@@ -1549,7 +1670,7 @@ function MarketChart({ symbol, bot }: { symbol: string; bot: BotConfig | null })
   const [refreshKey, setRefreshKey] = useState(0);
   const [expanded, setExpanded] = useState(true);
   const [chartSource, setChartSource] = useState<"tradingviewOrders" | "advanced">("tradingviewOrders");
-  const [showGridLevels, setShowGridLevels] = useState(false);
+  const [showGridLevels, setShowGridLevels] = useState(true);
   const loadedHistoryKey = useRef("");
   const normalizedSymbol = symbol.trim().toUpperCase();
   const validSymbol = /^[A-Z0-9]{2,30}$/.test(normalizedSymbol);
@@ -1687,16 +1808,28 @@ function MarketChart({ symbol, bot }: { symbol: string; bot: BotConfig | null })
         if (nextCandles.length < 2) {
           throw new Error("Not enough valid candles are available to draw this chart.");
         }
+        const currentCandle = await fetchCurrentMarketCandle(
+          normalizedSymbol,
+          interval,
+          selectedRange.intervalMs,
+          Date.now(),
+          request.signal,
+        );
+        const candlesByTime = new Map(nextCandles.map((candle) => [candle.time, candle]));
+        candlesByTime.set(currentCandle.time, currentCandle);
+        const candlesWithCurrent = [...candlesByTime.values()]
+          .sort((left, right) => left.time - right.time)
+          .slice(-1000);
         if (!disposed) {
           if (!historyLoaded) {
-            setCandles(nextCandles);
+            setCandles(candlesWithCurrent);
             loadedHistoryKey.current = historyKey;
           } else {
             setCandles((previousCandles) => {
               const candlesByTime = new Map(
                 previousCandles.map((candle) => [candle.time, candle]),
               );
-              nextCandles.forEach((candle) => candlesByTime.set(candle.time, candle));
+              candlesWithCurrent.forEach((candle) => candlesByTime.set(candle.time, candle));
               return [...candlesByTime.values()]
                 .sort((left, right) => left.time - right.time)
                 .slice(-1000);
@@ -1796,13 +1929,13 @@ function MarketChart({ symbol, bot }: { symbol: string; bot: BotConfig | null })
           {expanded && chartSource !== "advanced" && (
             <button
               type="button"
-              className={`market-chart-toggle grid-level-toggle${showGridLevels ? " selected" : ""}`}
-              aria-pressed={showGridLevels}
+              className={`market-chart-toggle grid-level-toggle${showGridLevels && gridLevels.length ? " selected" : ""}`}
+              aria-pressed={Boolean(showGridLevels && gridLevels.length)}
               disabled={!gridLevels.length}
               onClick={() => setShowGridLevels((visible) => !visible)}
             >
-              {showGridLevels ? "Hide grid levels" : "Show grid levels"}
-              <span aria-hidden="true">{showGridLevels ? "−" : "+"}</span>
+              {!gridLevels.length ? "No current entries" : showGridLevels ? "Hide grid levels" : "Show grid levels"}
+              <span aria-hidden="true">{gridLevels.length ? showGridLevels ? "−" : "+" : "·"}</span>
             </button>
           )}
           <button
@@ -1850,6 +1983,11 @@ function MarketChart({ symbol, bot }: { symbol: string; bot: BotConfig | null })
                 rangeId={rangeId}
                 priceLevels={showGridLevels ? gridLevels : []}
               />
+              {bot && !gridLevels.length && (
+                <p className="market-chart-levels-note" role="status">
+                  No recorded open entries are available to plot for this strategy.
+                </p>
+              )}
               {showGridLevels && bot && expectedEntryCount > 0 && (
                 <p className="market-chart-levels-note" role="status">
                   {knownEntryCount >= expectedEntryCount
@@ -1993,7 +2131,11 @@ function TradingViewOrdersChart({
       chart.timeScale().fitContent();
       fittedRangeRef.current = rangeKey;
     } else if (previousRange) {
-      chart.timeScale().setVisibleLogicalRange(previousRange);
+      if (previousRange.to >= candles.length - 2) {
+        chart.timeScale().scrollToRealTime();
+      } else {
+        chart.timeScale().setVisibleLogicalRange(previousRange);
+      }
     }
   }, [candles, candleKey, rangeKey]);
 
@@ -2026,7 +2168,9 @@ function TradingViewOrdersChart({
       price: level.price,
       color: level.direction === "long" ? "#22c58b" : "#f06469",
       lineWidth: 1,
-      lineStyle: level.kind === "take-profit" ? LineStyle.Dotted : LineStyle.Dashed,
+      lineStyle: level.kind === "take-profit"
+        ? LineStyle.Dotted
+        : level.kind === "step-trigger" ? LineStyle.LargeDashed : LineStyle.Dashed,
       lineVisible: true,
       axisLabelVisible: true,
       title: level.label,
@@ -2045,12 +2189,14 @@ function TradingViewOrdersChart({
 
 function BotEditor({
   bot,
+  chartBot,
   initialSymbol,
   onSave,
   onDelete,
   onCancel,
 }: {
   bot: BotConfig | null;
+  chartBot: BotConfig | null;
   initialSymbol: string;
   onSave: (symbol: string, draft: BotDraft) => Promise<void>;
   onDelete: (symbol: string) => Promise<void>;
@@ -2183,7 +2329,7 @@ function BotEditor({
           disabled={Boolean(bot) || saving}
         />
       </label>
-      <MarketChart symbol={symbol} bot={bot} />
+      <MarketChart symbol={symbol} bot={chartBot ?? bot} />
       <div className="field-grid">
         <label className="field">
           Trading side
