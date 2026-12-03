@@ -1,4 +1,4 @@
-import { FormEvent, PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   CandlestickSeries,
@@ -1544,16 +1544,13 @@ type MarketChartRangeId = (typeof MARKET_CHART_RANGES)[number]["id"];
 function MarketChart({ symbol, bot }: { symbol: string; bot: BotConfig | null }) {
   const [candles, setCandles] = useState<MarketCandle[]>([]);
   const [rangeId, setRangeId] = useState<MarketChartRangeId>("1M");
-  const [viewStart, setViewStart] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [expanded, setExpanded] = useState(true);
-  const [chartSource, setChartSource] = useState<"execution" | "tradingviewOrders" | "advanced">("tradingviewOrders");
+  const [chartSource, setChartSource] = useState<"tradingviewOrders" | "advanced">("tradingviewOrders");
   const [showGridLevels, setShowGridLevels] = useState(false);
-  const [dragging, setDragging] = useState(false);
   const loadedHistoryKey = useRef("");
-  const dragState = useRef<{ pointerId: number; startX: number; startIndex: number } | null>(null);
   const normalizedSymbol = symbol.trim().toUpperCase();
   const validSymbol = /^[A-Z0-9]{2,30}$/.test(normalizedSymbol);
   const selectedRange = MARKET_CHART_RANGES.find((range) => range.id === rangeId) ?? MARKET_CHART_RANGES[2];
@@ -1569,10 +1566,9 @@ function MarketChart({ symbol, bot }: { symbol: string; bot: BotConfig | null })
     ? 1000
     : Math.min(1000, visibleCandleCount + 80);
   const visibleCandles = useMemo(
-    () => candles.slice(viewStart, viewStart + visibleCandleCount),
-    [candles, viewStart, visibleCandleCount],
+    () => candles.slice(-visibleCandleCount),
+    [candles, visibleCandleCount],
   );
-  const maxViewStart = Math.max(0, candles.length - visibleCandles.length);
   const gridLevels = bot ? getGridPriceLevels(bot) : [];
   const knownEntryCount = bot
     ? (bot.long_entry_prices?.length || (bot.lastLongEntryPrice ? 1 : 0)) +
@@ -1615,7 +1611,6 @@ function MarketChart({ symbol, bot }: { symbol: string; bot: BotConfig | null })
     if (loadedHistoryKey.current !== historyKey) {
       setCandles([]);
       setError(null);
-      setViewStart(0);
     }
     const refreshWhenVisible = () => {
       if (document.visibilityState === "visible") {
@@ -1696,7 +1691,6 @@ function MarketChart({ symbol, bot }: { symbol: string; bot: BotConfig | null })
           if (!historyLoaded) {
             setCandles(nextCandles);
             loadedHistoryKey.current = historyKey;
-            setViewStart(Math.max(0, nextCandles.length - visibleCandleCount));
           } else {
             setCandles((previousCandles) => {
               const candlesByTime = new Map(
@@ -1753,36 +1747,10 @@ function MarketChart({ symbol, bot }: { symbol: string; bot: BotConfig | null })
   const latest = candles.at(-1);
   const first = visibleCandles[0];
   const visibleLatest = visibleCandles.at(-1);
-  const isAtPresent = viewStart >= maxViewStart;
   const changePercent = visibleLatest && first ? ((visibleLatest.close - first.close) / first.close) * 100 : null;
-  const displayedPrice = isAtPresent ? latest?.close : visibleLatest?.close;
-  const priceLabel = displayedPrice;
-  const formattedPriceLabel = priceLabel !== undefined && priceLabel !== null
-    ? priceLabel.toLocaleString(undefined, { maximumSignificantDigits: 8 })
+  const formattedPriceLabel = latest?.close !== undefined
+    ? latest.close.toLocaleString(undefined, { maximumSignificantDigits: 8 })
     : "—";
-
-  const handleChartPointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
-    if (!visibleCandles.length || event.button !== 0) return;
-    event.currentTarget.setPointerCapture(event.pointerId);
-    dragState.current = { pointerId: event.pointerId, startX: event.clientX, startIndex: viewStart };
-    setDragging(true);
-  };
-  const handleChartPointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
-    const drag = dragState.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    const chartWidth = event.currentTarget.getBoundingClientRect().width;
-    const candlesPerPixel = (visibleCandles.length * 760 / 684) / Math.max(chartWidth, 1);
-    const shift = Math.round((drag.startX - event.clientX) * candlesPerPixel);
-    setViewStart(Math.min(maxViewStart, Math.max(0, drag.startIndex + shift)));
-  };
-  const handleChartPointerEnd = (event: ReactPointerEvent<SVGSVGElement>) => {
-    if (dragState.current?.pointerId !== event.pointerId) return;
-    dragState.current = null;
-    setDragging(false);
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-  };
 
   return (
     <section className="market-chart" aria-label={`${normalizedSymbol || "Market"} price chart`}>
@@ -1807,14 +1775,6 @@ function MarketChart({ symbol, bot }: { symbol: string; bot: BotConfig | null })
           )}
           {expanded && (
             <div className="market-chart-source-toggle" aria-label="Chart source">
-              <button
-                type="button"
-                className={chartSource === "execution" ? "active" : ""}
-                aria-pressed={chartSource === "execution"}
-                onClick={() => setChartSource("execution")}
-              >
-                Execution
-              </button>
               <button
                 type="button"
                 className={chartSource === "tradingviewOrders" ? "active" : ""}
@@ -1883,29 +1843,13 @@ function MarketChart({ symbol, bot }: { symbol: string; bot: BotConfig | null })
           ) : candles.length ? (
             <>
               {error && <p className="market-chart-stale" role="status">Refresh failed. Showing the last loaded candles.</p>}
-              {chartSource === "tradingviewOrders" ? (
-                <TradingViewOrdersChart
-                  candles={visibleCandles}
-                  symbol={normalizedSymbol}
-                  interval={interval}
-                  rangeId={rangeId}
-                  priceLevels={showGridLevels ? gridLevels : []}
-                />
-              ) : (
-                <CandlestickChart
-                  candles={visibleCandles}
-                  symbol={normalizedSymbol}
-                  interval={interval}
-                  rangeId={rangeId}
-                  priceLevels={showGridLevels ? gridLevels : []}
-                  currentPrice={isAtPresent ? latest?.close ?? null : null}
-                  dragging={dragging}
-                  onPointerDown={handleChartPointerDown}
-                  onPointerMove={handleChartPointerMove}
-                  onPointerUp={handleChartPointerEnd}
-                  onPointerCancel={handleChartPointerEnd}
-                />
-              )}
+              <TradingViewOrdersChart
+                candles={visibleCandles}
+                symbol={normalizedSymbol}
+                interval={interval}
+                rangeId={rangeId}
+                priceLevels={showGridLevels ? gridLevels : []}
+              />
               {showGridLevels && bot && expectedEntryCount > 0 && (
                 <p className="market-chart-levels-note" role="status">
                   {knownEntryCount >= expectedEntryCount
@@ -1930,8 +1874,8 @@ function MarketChart({ symbol, bot }: { symbol: string; bot: BotConfig | null })
                 <span className="market-chart-range-interval">{interval} candles</span>
               </div>
               <div className="market-chart-footer">
-                <span>{visibleCandles.length} candles · {chartSource === "tradingviewOrders" ? "scroll or drag to pan" : "drag chart to pan"}</span>
-                <span>{chartSource === "tradingviewOrders" ? "TradingView Lightweight Charts · Bitunix futures feed" : "Public Bitunix market data · visual reference only"}</span>
+                <span>{visibleCandles.length} candles · scroll or drag to pan</span>
+                <span>TradingView Lightweight Charts · Bitunix futures feed</span>
               </div>
             </>
           ) : (
@@ -2096,209 +2040,6 @@ function TradingViewOrdersChart({
       role="img"
       aria-label={`${symbol} ${interval} chart with TradingView grid order overlays`}
     />
-  );
-}
-
-function CandlestickChart({
-  candles,
-  symbol,
-  interval,
-  rangeId,
-  priceLevels,
-  currentPrice,
-  dragging,
-  onPointerDown,
-  onPointerMove,
-  onPointerUp,
-  onPointerCancel,
-}: {
-  candles: MarketCandle[];
-  symbol: string;
-  interval: string;
-  rangeId: MarketChartRangeId;
-  priceLevels: ChartPriceLevel[];
-  currentPrice: number | null;
-  dragging: boolean;
-  onPointerDown: (event: ReactPointerEvent<SVGSVGElement>) => void;
-  onPointerMove: (event: ReactPointerEvent<SVGSVGElement>) => void;
-  onPointerUp: (event: ReactPointerEvent<SVGSVGElement>) => void;
-  onPointerCancel: (event: ReactPointerEvent<SVGSVGElement>) => void;
-}) {
-  const width = 760;
-  const height = 390;
-  const left = 4;
-  const right = 688;
-  const axisDivider = 692;
-  const axisLabelX = 700;
-  const top = 8;
-  const priceBottom = 297;
-  const volumeBottom = 350;
-  const levelPrices = priceLevels.map((level) => level.price);
-  const dataMinPrice = Math.min(...candles.map((candle) => candle.low), ...(currentPrice ? [currentPrice] : []), ...levelPrices);
-  const dataMaxPrice = Math.max(...candles.map((candle) => candle.high), ...(currentPrice ? [currentPrice] : []), ...levelPrices);
-  const dataPriceRange = dataMaxPrice - dataMinPrice || dataMaxPrice * 0.001 || 1;
-  const minPrice = Math.max(0, dataMinPrice - dataPriceRange * 0.02);
-  const maxPrice = dataMaxPrice + dataPriceRange * 0.02;
-  const priceRange = maxPrice - minPrice || 1;
-  const maxVolume = Math.max(0, ...candles.map((candle) => candle.quoteVolume));
-  const slot = (right - left) / candles.length;
-  const bodyWidth = Math.max(2, Math.min(9, slot * 0.58));
-  const yForPrice = (price: number) => top + ((maxPrice - price) / priceRange) * (priceBottom - top);
-  const rawTickStep = priceRange / 6;
-  const tickMagnitude = 10 ** Math.floor(Math.log10(rawTickStep));
-  const normalizedTickStep = rawTickStep / tickMagnitude;
-  const tickFactor = normalizedTickStep <= 1 ? 1
-    : normalizedTickStep <= 2 ? 2
-    : normalizedTickStep <= 2.5 ? 2.5
-    : normalizedTickStep <= 5 ? 5
-    : 10;
-  const priceTickStep = tickFactor * tickMagnitude;
-  const pricePrecision = Math.max(0, Math.min(8, -Math.floor(Math.log10(priceTickStep)) + 1));
-  const priceTicks: number[] = [];
-  for (let price = Math.ceil(minPrice / priceTickStep) * priceTickStep; price <= maxPrice; price += priceTickStep) {
-    priceTicks.push(price);
-  }
-  const latestCandle = candles[candles.length - 1];
-  const latestPrice = currentPrice ?? latestCandle.close;
-  const latestPriceY = yForPrice(latestPrice);
-  const latestPriceClass = latestPrice >= latestCandle.open ? "up" : "down";
-  const formatPrice = (price: number) => price.toLocaleString(undefined, {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: pricePrecision,
-  });
-  const firstTime = candles[0].time;
-  const lastTime = candles[candles.length - 1].time;
-  const timeRange = Math.max(1, lastTime - firstTime);
-  const monthRange = timeRange > 35 * 24 * 60 * 60_000;
-  const monthStep = timeRange > 3 * 365 * 24 * 60 * 60_000 ? 3 : timeRange > 365 * 24 * 60 * 60_000 ? 2 : 1;
-  const timeTicks: Array<{ time: number; label: string }> = [];
-  if (monthRange) {
-    const firstDate = new Date(firstTime);
-    const firstMonth = new Date(firstDate.getFullYear(), firstDate.getMonth(), 1);
-    let tickDate = firstMonth.getTime() < firstTime
-      ? new Date(firstDate.getFullYear(), firstDate.getMonth() + monthStep, 1)
-      : firstMonth;
-    if (tickDate.getTime() - firstTime > timeRange / 4) {
-      timeTicks.push({
-        time: firstTime,
-        label: firstDate.toLocaleDateString([], { month: "short" }),
-      });
-    }
-    while (tickDate.getTime() <= lastTime) {
-      timeTicks.push({
-        time: tickDate.getTime(),
-        label: tickDate.getMonth() === 0
-          ? tickDate.toLocaleDateString([], { month: "short", year: "2-digit" })
-          : tickDate.toLocaleDateString([], { month: "short" }),
-      });
-      tickDate = new Date(tickDate.getFullYear(), tickDate.getMonth() + monthStep, 1);
-    }
-  } else {
-    const tickCount = 5;
-    for (let index = 0; index <= tickCount; index += 1) {
-      const time = firstTime + (timeRange * index) / tickCount;
-      const date = new Date(time);
-      const label = rangeId === "1D"
-        ? date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-        : date.toLocaleDateString([], { month: "short", day: "numeric" });
-      timeTicks.push({ time, label });
-    }
-  }
-  const xForTime = (time: number) => left + ((time - firstTime) / timeRange) * (right - left);
-
-  return (
-    <svg
-      className={`market-candlestick-svg ${dragging ? "dragging" : ""}`}
-      viewBox={`0 0 ${width} ${height}`}
-      role="img"
-      aria-label={`${symbol} ${interval} candlestick chart, ${candles.length} candles`}
-      preserveAspectRatio="none"
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerCancel}
-    >
-      {priceTicks.map((price) => {
-        const y = yForPrice(price);
-        return (
-          <g key={price}>
-            <line className="chart-grid-line" x1={left} x2={right} y1={y} y2={y} />
-            <text className="chart-axis-label chart-price-label" x={axisLabelX} y={y + 3} textAnchor="start">
-              {formatPrice(price)}
-            </text>
-          </g>
-        );
-      })}
-      <line className="chart-price-axis-divider" x1={axisDivider} x2={axisDivider} y1={top} y2={priceBottom} />
-      {timeTicks.map((tick) => {
-        const x = xForTime(tick.time);
-        return (
-          <g key={`${tick.time}-${tick.label}`}>
-            <line className="chart-time-grid-line" x1={x} x2={x} y1={top} y2={priceBottom} />
-            <line className="chart-time-tick" x1={x} x2={x} y1={356} y2={362} />
-            <text className="chart-axis-label chart-time-label" x={x} y={382} textAnchor="middle">
-              {tick.label}
-            </text>
-          </g>
-        );
-      })}
-      {priceLevels.map((level) => {
-        const y = yForPrice(level.price);
-        const color = level.direction === "long" ? "long" : "short";
-        return (
-          <g className={`chart-grid-level ${color} ${level.kind}`} key={`${level.label}-${level.price}`}>
-            <line x1={left} x2={right} y1={y} y2={y} />
-            <text x={left + 5} y={y - 4}>{level.label}</text>
-          </g>
-        );
-      })}
-      {candles.map((candle, index) => {
-        const x = left + (index + 0.5) * slot;
-        const openY = yForPrice(candle.open);
-        const closeY = yForPrice(candle.close);
-        const rising = candle.close >= candle.open;
-        const bodyY = Math.min(openY, closeY);
-        const bodyHeight = Math.max(1.5, Math.abs(openY - closeY));
-        const volumeHeight = maxVolume > 0 ? (candle.quoteVolume / maxVolume) * 58 : 0;
-        const color = rising ? "up" : "down";
-        return (
-          <g className={`chart-candle ${color}`} key={candle.time}>
-            <line x1={x} x2={x} y1={yForPrice(candle.high)} y2={yForPrice(candle.low)} />
-            <rect
-              x={x - bodyWidth / 2}
-              y={bodyY}
-              width={bodyWidth}
-              height={bodyHeight}
-              rx=".6"
-            />
-            {volumeHeight > 0 && (
-              <rect
-                className="chart-volume"
-                x={x - bodyWidth / 2}
-                y={volumeBottom - volumeHeight}
-                width={bodyWidth}
-                height={volumeHeight}
-                rx=".6"
-              />
-            )}
-          </g>
-        );
-      })}
-      <line className="chart-volume-divider" x1={left} x2={right} y1={volumeBottom - 60} y2={volumeBottom - 60} />
-      <line className="chart-time-axis-divider" x1={left} x2={right} y1={362} y2={362} />
-      <line className={`chart-current-price-line ${latestPriceClass}`} x1={left} x2={axisDivider} y1={latestPriceY} y2={latestPriceY} />
-      <rect
-        className={`chart-current-price-tag ${latestPriceClass}`}
-        x={axisDivider + 3}
-        y={latestPriceY - 11}
-        width={width - axisDivider - 7}
-        height={22}
-        rx="3"
-      />
-      <text className="chart-current-price-text" x={axisDivider + 7} y={latestPriceY + 4}>
-        {formatPrice(latestPrice)}
-      </text>
-    </svg>
   );
 }
 

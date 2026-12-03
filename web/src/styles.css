@@ -447,45 +447,6 @@ button, input, select { color-scheme: dark; }
   font-size: 8px;
 }
 
-.market-candlestick-svg {
-  display: block;
-  width: 100%;
-  height: clamp(300px, 38vw, 380px);
-  border-top: 1px solid #23262c;
-  background: linear-gradient(180deg, #101217, #0d0f13);
-  cursor: grab;
-  touch-action: none;
-  user-select: none;
-}
-
-.market-candlestick-svg.dragging { cursor: grabbing; }
-.chart-grid-line { stroke: #22252b; stroke-width: 1; vector-effect: non-scaling-stroke; }
-.chart-time-grid-line { stroke: #1c1f25; stroke-width: 1; vector-effect: non-scaling-stroke; }
-.chart-price-axis-divider { stroke: #30343c; stroke-width: 1; vector-effect: non-scaling-stroke; }
-.chart-volume-divider { stroke: #292c33; stroke-width: 1; stroke-dasharray: 3 4; vector-effect: non-scaling-stroke; }
-.chart-time-axis-divider, .chart-time-tick { stroke: #30343c; stroke-width: 1; vector-effect: non-scaling-stroke; }
-.chart-price-label { fill: #a4a9b2; font-size: 10px; }
-.chart-current-price-line { stroke-width: 1; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
-.chart-current-price-line.up { stroke: #26bd87; }
-.chart-current-price-line.down { stroke: #ee6b68; }
-.chart-current-price-tag.up { fill: #168a63; }
-.chart-current-price-tag.down { fill: #cf514e; }
-.chart-current-price-text { fill: #fff; font-family: 'DM Mono', monospace; font-size: 10px; font-weight: 600; }
-.chart-candle line { stroke-width: 1; vector-effect: non-scaling-stroke; }
-.chart-candle.up line, .chart-candle.up rect:not(.chart-volume) { stroke: #26bd87; fill: #26bd87; }
-.chart-candle.down line, .chart-candle.down rect:not(.chart-volume) { stroke: #ee6b68; fill: #ee6b68; }
-.chart-candle .chart-volume { opacity: .3; }
-.chart-candle.up .chart-volume { fill: #26bd87; }
-.chart-candle.down .chart-volume { fill: #ee6b68; }
-.chart-axis-label { fill: #9298a3; font-family: 'DM Mono', monospace; font-size: 9px; }
-.chart-time-label { font-size: 10px; }
-.chart-grid-level line { stroke-width: 1; stroke-dasharray: 6 4; opacity: .82; vector-effect: non-scaling-stroke; }
-.chart-grid-level text { font-family: 'DM Mono', monospace; font-size: 8px; paint-order: stroke; stroke: #0e1014; stroke-width: 3px; stroke-linejoin: round; }
-.chart-grid-level.long line { stroke: #22c58b; }
-.chart-grid-level.long text { fill: #39d9a1; }
-.chart-grid-level.short line { stroke: #f06469; }
-.chart-grid-level.short text { fill: #ff8587; }
-.chart-grid-level.take-profit line { stroke-dasharray: 2 4; opacity: .95; }
 .tradingview-chart-frame, .tradingview-orders-chart { height: clamp(320px, 42vw, 430px); border-top: 1px solid #23262c; background: #0e1014; }
 .tradingview-chart-frame { display: flex; flex-direction: column; }
 .tradingview-chart-frame iframe { display: block; width: 100%; flex: 1; min-height: 0; border: 0; }
@@ -646,7 +607,7 @@ button, input, select { color-scheme: dark; }
   .market-chart-range-bar { min-height: 40px; }
   .market-chart-range-bar button { min-width: 30px; padding: 6px 5px; font-size: 8px; }
   .market-chart-range-interval { padding-left: 5px; font-size: 7px; }
-  .market-candlestick-svg, .market-chart-skeleton { height: 300px; }
+  .market-chart-skeleton { height: 300px; }
   .market-chart-footer { font-size: 7px; }
   .tradingview-chart-frame, .tradingview-orders-chart { height: 330px; }
   .execution-board-grid { grid-template-columns: 1fr; }
