@@ -46,6 +46,13 @@ export type BotConfig = {
   short_tp_filled_entry_sequences?: number[]
   indicatorStatuses?: IndicatorStatus[]
   indicatorStatusUpdatedAt?: string | null
+  positionSyncAvailable?: boolean | null
+  positionSyncUpdatedAt?: string | null
+  longPositionCount?: number | null
+  shortPositionCount?: number | null
+  orderSyncAvailable?: boolean | null
+  orderSyncUpdatedAt?: string | null
+  pendingOrderCount?: number | null
   last_long_price: number
   last_short_price: number
   parameters: ParametersDto

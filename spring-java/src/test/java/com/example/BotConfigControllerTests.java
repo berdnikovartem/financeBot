@@ -209,6 +209,67 @@ class BotConfigControllerTests {
     }
 
     @Test
+    void pausedStrategyWithPersistedEntriesRemainsMonitored() {
+        BotConfig config = new BotConfig();
+        config.setActive(false);
+        config.setLongTradeCount(2);
+        config.setLongEntryPrices(List.of(70.0, 68.5));
+
+        assertEquals(true, WorkerSessionsController.shouldMonitorStrategy(config));
+    }
+
+    @Test
+    void pausedStrategyWithoutPersistedCycleStateIsNotMonitored() {
+        BotConfig config = new BotConfig();
+        config.setActive(false);
+
+        assertFalse(WorkerSessionsController.shouldMonitorStrategy(config));
+    }
+
+    @Test
+    void workerSyncHealthRetainsLastSuccessfulSnapshotOnFailure() {
+        BotConfigRepository configs = mock(BotConfigRepository.class);
+        AppUserRepository users = mock(AppUserRepository.class);
+        EncryptionService encryption = mock(EncryptionService.class);
+        AppUser user = new AppUser("user@example.com", "password-hash");
+        BotConfig config = new BotConfig();
+        config.setSymbol("SOLUSDT");
+        when(users.findByEmail(user.getEmail())).thenReturn(Optional.of(user));
+        when(configs.findByUserAndSymbol(user, "SOLUSDT")).thenReturn(Optional.of(config));
+        when(configs.save(config)).thenReturn(config);
+
+        WorkerSessionsController controller = new WorkerSessionsController(users, configs, encryption);
+        var authentication = new UsernamePasswordAuthenticationToken(
+                "worker-service", null, List.of(new SimpleGrantedAuthority("ROLE_WORKER")));
+        var successfulSync = new WorkerSessionsController.SyncHealthUpdate(
+                user.getEmail(), "SOLUSDT", true, 1, 0, true, 2);
+
+        var successResponse = controller.updateSyncHealth(successfulSync, authentication);
+        var lastPositionSync = config.getPositionSyncUpdatedAt();
+        var lastOrderSync = config.getOrderSyncUpdatedAt();
+
+        assertEquals(204, successResponse.getStatusCode().value());
+        assertEquals(1, config.getLongPositionCount());
+        assertEquals(0, config.getShortPositionCount());
+        assertEquals(2, config.getPendingOrderCount());
+        assertNotNull(lastPositionSync);
+        assertNotNull(lastOrderSync);
+
+        var failedSync = new WorkerSessionsController.SyncHealthUpdate(
+                user.getEmail(), "SOLUSDT", false, null, null, false, null);
+        var failureResponse = controller.updateSyncHealth(failedSync, authentication);
+
+        assertEquals(204, failureResponse.getStatusCode().value());
+        assertEquals(false, config.getPositionSyncAvailable());
+        assertEquals(false, config.getOrderSyncAvailable());
+        assertEquals(lastPositionSync, config.getPositionSyncUpdatedAt());
+        assertEquals(lastOrderSync, config.getOrderSyncUpdatedAt());
+        assertEquals(1, config.getLongPositionCount());
+        assertEquals(2, config.getPendingOrderCount());
+        verify(configs, org.mockito.Mockito.times(2)).save(config);
+    }
+
+    @Test
     void workerCannotPersistCycleProgressWithInvalidSideState() {
         BotConfigRepository configs = mock(BotConfigRepository.class);
         AppUserRepository users = mock(AppUserRepository.class);

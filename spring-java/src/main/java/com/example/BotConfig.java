@@ -78,6 +78,27 @@ public class BotConfig{
     @Column(name = "indicator_status_updated_at")
     private Instant indicatorStatusUpdatedAt;
 
+    @Column(name = "position_sync_available")
+    private Boolean positionSyncAvailable;
+
+    @Column(name = "position_sync_updated_at")
+    private Instant positionSyncUpdatedAt;
+
+    @Column(name = "long_position_count")
+    private Integer longPositionCount;
+
+    @Column(name = "short_position_count")
+    private Integer shortPositionCount;
+
+    @Column(name = "order_sync_available")
+    private Boolean orderSyncAvailable;
+
+    @Column(name = "order_sync_updated_at")
+    private Instant orderSyncUpdatedAt;
+
+    @Column(name = "pending_order_count")
+    private Integer pendingOrderCount;
+
     @Transient
     private boolean workerStateUpdate;
 
@@ -303,6 +324,62 @@ public class BotConfig{
 
     public Instant getIndicatorStatusUpdatedAt() {
         return indicatorStatusUpdatedAt;
+    }
+
+    public Boolean getPositionSyncAvailable() {
+        return positionSyncAvailable;
+    }
+
+    public void setPositionSyncAvailable(Boolean positionSyncAvailable) {
+        this.positionSyncAvailable = positionSyncAvailable;
+    }
+
+    public Instant getPositionSyncUpdatedAt() {
+        return positionSyncUpdatedAt;
+    }
+
+    public void setPositionSyncUpdatedAt(Instant positionSyncUpdatedAt) {
+        this.positionSyncUpdatedAt = positionSyncUpdatedAt;
+    }
+
+    public Integer getLongPositionCount() {
+        return longPositionCount;
+    }
+
+    public void setLongPositionCount(Integer longPositionCount) {
+        this.longPositionCount = longPositionCount;
+    }
+
+    public Integer getShortPositionCount() {
+        return shortPositionCount;
+    }
+
+    public void setShortPositionCount(Integer shortPositionCount) {
+        this.shortPositionCount = shortPositionCount;
+    }
+
+    public Boolean getOrderSyncAvailable() {
+        return orderSyncAvailable;
+    }
+
+    public void setOrderSyncAvailable(Boolean orderSyncAvailable) {
+        this.orderSyncAvailable = orderSyncAvailable;
+    }
+
+    public Instant getOrderSyncUpdatedAt() {
+        return orderSyncUpdatedAt;
+    }
+
+    public void setOrderSyncUpdatedAt(Instant orderSyncUpdatedAt) {
+        this.orderSyncUpdatedAt = orderSyncUpdatedAt;
+    }
+
+    public Integer getPendingOrderCount() {
+        return pendingOrderCount;
+    }
+
+    public void setPendingOrderCount(Integer pendingOrderCount) {
+        this.pendingOrderCount = pendingOrderCount;
     }
 
     public void markWorkerStateUpdate() {

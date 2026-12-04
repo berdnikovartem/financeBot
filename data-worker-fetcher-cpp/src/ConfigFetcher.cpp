@@ -458,3 +458,54 @@ bool ConfigFetcher::persistIndicatorState(const std::string& email, const std::s
     }
     return true;
 }
+
+bool ConfigFetcher::persistSyncHealth(const std::string& email, const std::string& symbol,
+                                      bool positionsAvailable, int longPositionCount,
+                                      int shortPositionCount, bool ordersAvailable,
+                                      int pendingOrderCount) {
+    if (email.empty() || symbol.empty() || longPositionCount < 0 ||
+        shortPositionCount < 0 || pendingOrderCount < 0) {
+        std::cerr << "[WORKER STATE] Refusing invalid sync health for " << symbol << std::endl;
+        return false;
+    }
+
+    CURL* curl = curl_easy_init();
+    if (!curl) {
+        std::cerr << "[WORKER STATE] Could not initialize sync-health request for "
+                  << symbol << std::endl;
+        return false;
+    }
+
+    const std::string endpoint = api_base_url + "/api/v1/worker/sync-health";
+    const std::string requestBody = json{
+        {"email", email},
+        {"symbol", symbol},
+        {"positionsAvailable", positionsAvailable},
+        {"longPositionCount", positionsAvailable ? json(longPositionCount) : json(nullptr)},
+        {"shortPositionCount", positionsAvailable ? json(shortPositionCount) : json(nullptr)},
+        {"ordersAvailable", ordersAvailable},
+        {"pendingOrderCount", ordersAvailable ? json(pendingOrderCount) : json(nullptr)}
+    }.dump();
+    curl_slist* headers = addWorkerHeaders(nullptr);
+    headers = curl_slist_append(headers, "Content-Type: application/json");
+    curl_easy_setopt(curl, CURLOPT_URL, endpoint.c_str());
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_POST, 1L);
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, requestBody.c_str());
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(requestBody.size()));
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 5L);
+
+    const CURLcode result = curl_easy_perform(curl);
+    long httpStatus = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpStatus);
+    curl_slist_free_all(headers);
+    curl_easy_cleanup(curl);
+    if (result != CURLE_OK || httpStatus < 200 || httpStatus >= 300) {
+        std::cerr << "[WORKER STATE] Failed to persist sync health for " << symbol
+                  << " (HTTP " << httpStatus;
+        if (result != CURLE_OK) std::cerr << ", " << curl_easy_strerror(result);
+        std::cerr << ")" << std::endl;
+        return false;
+    }
+    return true;
+}

@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -27,9 +28,12 @@ public class WorkerSessionsController {
 
     @GetMapping("/sessions")
     public ResponseEntity<List<WorkerSessionResponse>> sessions() {
-        List<BotConfig> activeConfigs = configs
-                .findByActiveTrueAndUser_BitunixApiKeyEncryptedIsNotNullAndUser_BitunixApiSecretEncryptedIsNotNull();
-        Map<Long, List<BotConfig>> activeByUser = activeConfigs.stream()
+        List<BotConfig> monitoredConfigs = configs
+                .findByUser_BitunixApiKeyEncryptedIsNotNullAndUser_BitunixApiSecretEncryptedIsNotNull()
+                .stream()
+                .filter(config -> shouldMonitorStrategy(config))
+                .toList();
+        Map<Long, List<BotConfig>> configsByUser = monitoredConfigs.stream()
                 .collect(Collectors.groupingBy(config -> config.getUser().getId()));
         List<WorkerSessionResponse> sessions = users
                 .findByBitunixApiKeyEncryptedIsNotNullAndBitunixApiSecretEncryptedIsNotNull().stream()
@@ -37,7 +41,7 @@ public class WorkerSessionsController {
                         user.getEmail(),
                         encryption.decrypt(user.getBitunixApiKeyEncrypted()),
                         encryption.decrypt(user.getBitunixApiSecretEncrypted()),
-                        activeByUser.getOrDefault(user.getId(), List.of()).stream()
+                        configsByUser.getOrDefault(user.getId(), List.of()).stream()
                                 .map(config -> new BotConfigResponse(
                                         config.getSymbol(), config.isActive(),
                                         config.getPriceStepPercentage(), config.getTakeProfitPercentage(),
@@ -65,6 +69,43 @@ public class WorkerSessionsController {
                                 .toList()))
                 .toList();
         return ResponseEntity.ok(sessions);
+    }
+
+    @PostMapping("/sync-health")
+    public ResponseEntity<Void> updateSyncHealth(@RequestBody SyncHealthUpdate request,
+                                                 Authentication authentication) {
+        if (request.email() == null || request.email().isBlank() ||
+                request.symbol() == null || request.symbol().isBlank() ||
+                request.positionsAvailable() == null || request.ordersAvailable() == null ||
+                (request.positionsAvailable() && !validPositionCounts(
+                        request.longPositionCount(), request.shortPositionCount())) ||
+                (request.ordersAvailable() && !validCount(request.pendingOrderCount()))) {
+            return ResponseEntity.badRequest().build();
+        }
+
+        if (!authentication.getAuthorities().stream()
+                .anyMatch(authority -> authority.getAuthority().equals("ROLE_WORKER"))) {
+            return ResponseEntity.status(403).build();
+        }
+        AppUser user = users.findByEmail(request.email()).orElse(null);
+        if (user == null) return ResponseEntity.notFound().build();
+        BotConfig config = configs.findByUserAndSymbol(user, request.symbol()).orElse(null);
+        if (config == null) return ResponseEntity.notFound().build();
+
+        config.setPositionSyncAvailable(request.positionsAvailable());
+        if (request.positionsAvailable()) {
+            config.setPositionSyncUpdatedAt(Instant.now());
+            config.setLongPositionCount(request.longPositionCount());
+            config.setShortPositionCount(request.shortPositionCount());
+        }
+        config.setOrderSyncAvailable(request.ordersAvailable());
+        if (request.ordersAvailable()) {
+            config.setOrderSyncUpdatedAt(Instant.now());
+            config.setPendingOrderCount(request.pendingOrderCount());
+        }
+        config.markWorkerStateUpdate();
+        configs.save(config);
+        return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/cycle-state")
@@ -169,6 +210,23 @@ public class WorkerSessionsController {
                 status.evaluated() != null && status.longPassed() != null && status.shortPassed() != null;
     }
 
+    static boolean shouldMonitorStrategy(BotConfig config) {
+        return config.getLongTradeCount() > 0 || config.getShortTradeCount() > 0 ||
+                (config.getLastLongEntryPrice() != null && config.getLastLongEntryPrice() > 0.0) ||
+                (config.getLastShortEntryPrice() != null && config.getLastShortEntryPrice() > 0.0) ||
+                !config.getLongEntryPrices().isEmpty() || !config.getShortEntryPrices().isEmpty() ||
+                !config.getLongTpFilledEntrySequences().isEmpty() ||
+                !config.getShortTpFilledEntrySequences().isEmpty();
+    }
+
+    private static boolean validPositionCounts(Integer longCount, Integer shortCount) {
+        return validCount(longCount) && validCount(shortCount);
+    }
+
+    private static boolean validCount(Integer count) {
+        return count != null && count >= 0 && count <= 10000;
+    }
+
     private static boolean validEntryPrices(List<Double> entryPrices, int tradeCount,
                                             double lastEntryPrice, List<Integer> sequences,
                                             List<Integer> filledSequences) {
@@ -253,6 +311,11 @@ public class WorkerSessionsController {
     }
 
     public record IndicatorStateUpdate(String email, String symbol, List<IndicatorStatus> indicators) {
+    }
+
+    public record SyncHealthUpdate(String email, String symbol, Boolean positionsAvailable,
+                                   Integer longPositionCount, Integer shortPositionCount,
+                                   Boolean ordersAvailable, Integer pendingOrderCount) {
     }
 
     public record IndicatorStatus(String type, String label, String timeframe, Boolean evaluated,

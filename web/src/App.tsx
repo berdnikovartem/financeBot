@@ -761,12 +761,21 @@ function ExecutionBoard({
           <span className="eyebrow">LIVE EXECUTION</span>
           <h3>Grid positions &amp; signals</h3>
         </div>
-        <span className="execution-board-refresh">Updates every 10 seconds</span>
+        <span className="execution-board-refresh">Checks every 10s · stale after 60s</span>
       </div>
       {bots.length ? (
         <div className="execution-board-grid">
           {bots.map((bot) => {
             const statuses = bot.indicatorStatuses ?? [];
+            const positionFreshness = getDataFreshness(
+              bot.positionSyncAvailable,
+              bot.positionSyncUpdatedAt,
+            );
+            const orderFreshness = getDataFreshness(
+              bot.orderSyncAvailable,
+              bot.orderSyncUpdatedAt,
+            );
+            const indicatorFreshness = getIndicatorFreshness(bot);
             return (
               <article className="execution-board-card" key={bot.id}>
                 <header className="execution-board-card-header">
@@ -783,20 +792,53 @@ function ExecutionBoard({
                 </header>
                 <div className="execution-position-grid">
                   <div className="execution-position long">
-                    <span>LONG · {bot.longTradeCount ?? 0} entries</span>
-                    <strong>{formatBotPrice(bot.lastLongEntryPrice)}</strong>
+                    <span>
+                      LONG · {positionFreshness.state === "fresh"
+                        ? `${bot.longPositionCount ?? 0} open`
+                        : "sync unknown"}
+                    </span>
+                    <strong>{formatBotPrice(
+                      positionFreshness.state === "fresh" && (bot.longPositionCount ?? 0) > 0
+                        ? bot.lastLongEntryPrice
+                        : undefined,
+                    )}</strong>
                     <small>Last entry</small>
                   </div>
                   <div className="execution-position short">
-                    <span>SHORT · {bot.shortTradeCount ?? 0} entries</span>
-                    <strong>{formatBotPrice(bot.lastShortEntryPrice)}</strong>
+                    <span>
+                      SHORT · {positionFreshness.state === "fresh"
+                        ? `${bot.shortPositionCount ?? 0} open`
+                        : "sync unknown"}
+                    </span>
+                    <strong>{formatBotPrice(
+                      positionFreshness.state === "fresh" && (bot.shortPositionCount ?? 0) > 0
+                        ? bot.lastShortEntryPrice
+                        : undefined,
+                    )}</strong>
                     <small>Last entry</small>
                   </div>
+                </div>
+                <div className="execution-data-health" aria-label="Exchange data freshness">
+                  <DataHealthRow
+                    label="Positions"
+                    freshness={positionFreshness}
+                    detail={formatPositionCount(bot, positionFreshness)}
+                  />
+                  <DataHealthRow
+                    label="Orders"
+                    freshness={orderFreshness}
+                    detail={formatOrderCount(bot, orderFreshness)}
+                  />
+                  <DataHealthRow
+                    label="Indicators"
+                    freshness={indicatorFreshness}
+                    detail={`${statuses.filter((status) => status.evaluated).length}/${statuses.length} checks evaluated`}
+                  />
                 </div>
                 <div className="execution-indicators">
                   <div className="execution-indicators-heading">
                     <strong>Indicator checks</strong>
-                    <small>{formatIndicatorStatusTime(bot.indicatorStatusUpdatedAt)}</small>
+                    <small>{indicatorFreshness.label}</small>
                   </div>
                   {statuses.length ? statuses.map((status, index) => (
                     <IndicatorStatusRow key={`${status.type}-${status.timeframe}-${index}`} status={status} />
@@ -816,6 +858,91 @@ function ExecutionBoard({
         <div className="execution-board-empty">Create a strategy to see its live grid entries and indicator checks.</div>
       )}
     </section>
+  );
+}
+
+type DataFreshness = {
+  state: "fresh" | "stale" | "unavailable" | "unknown";
+  label: string;
+};
+
+const DATA_STALE_AFTER_MS = 60_000;
+
+function getDataFreshness(available?: boolean | null, updatedAt?: string | null): DataFreshness {
+  if (!updatedAt) {
+    return available === false
+      ? { state: "unavailable", label: "Unavailable · no successful sync" }
+      : { state: "unknown", label: "Waiting for first sync" };
+  }
+  const updatedTime = new Date(updatedAt).getTime();
+  if (!Number.isFinite(updatedTime)) {
+    return { state: "unknown", label: "Sync time unavailable" };
+  }
+  const ageMs = Date.now() - updatedTime;
+  const age = ageMs < 5_000 && ageMs >= -30_000
+    ? "just now"
+    : ageMs < 60_000 && ageMs >= 0
+      ? `${Math.floor(ageMs / 1_000)}s ago`
+      : ageMs < 0
+        ? "timestamp is ahead of local time"
+        : `${Math.floor(ageMs / 60_000)}m ago`;
+  if (available === false) {
+    return { state: "unavailable", label: `Sync failed · last good ${age}` };
+  }
+  if (ageMs > DATA_STALE_AFTER_MS || ageMs < -30_000) {
+    return { state: "stale", label: `Stale · last synced ${age}` };
+  }
+  return { state: "fresh", label: `Current · ${age}` };
+}
+
+function getIndicatorFreshness(bot: BotConfig): DataFreshness {
+  const configuredIndicatorCount = (bot.parameters?.rsi_indicators?.length ?? 0) +
+    (bot.parameters?.hammer_indicators?.length ?? 0) +
+    (bot.parameters?.volume_indicators?.length ?? 0);
+  if (!configuredIndicatorCount) {
+    return { state: "unknown", label: "Not configured" };
+  }
+  const freshness = getDataFreshness(true, bot.indicatorStatusUpdatedAt);
+  if (freshness.state !== "fresh") return freshness;
+  const statuses = bot.indicatorStatuses ?? [];
+  if (statuses.length !== configuredIndicatorCount ||
+      statuses.some((status) => !status.evaluated)) {
+    return { state: "unavailable", label: "Partial · some checks unavailable" };
+  }
+  return freshness;
+}
+
+function formatPositionCount(bot: BotConfig, freshness: DataFreshness): string {
+  const longCount = bot.longPositionCount;
+  const shortCount = bot.shortPositionCount;
+  if (longCount == null || shortCount == null) return "No exchange snapshot";
+  const counts = `LONG ${longCount} · SHORT ${shortCount}`;
+  return freshness.state === "fresh" ? counts : `Last seen · ${counts}`;
+}
+
+function formatOrderCount(bot: BotConfig, freshness: DataFreshness): string {
+  if (bot.pendingOrderCount == null) return "No exchange snapshot";
+  const count = `${bot.pendingOrderCount} open`;
+  return freshness.state === "fresh" ? count : `Last seen · ${count}`;
+}
+
+function DataHealthRow({
+  label,
+  freshness,
+  detail,
+}: {
+  label: string;
+  freshness: DataFreshness;
+  detail: string;
+}) {
+  return (
+    <div className="execution-data-health-row">
+      <span>{label}</span>
+      <strong className={`data-freshness ${freshness.state}`} title={freshness.label}>
+        {freshness.label}
+      </strong>
+      <small>{detail}</small>
+    </div>
   );
 }
 
@@ -847,17 +974,6 @@ function formatBotPrice(price?: number | null): string {
 
 function formatIndicatorLabel(label: string): string {
   return label.replace(/(\.\d*?[1-9])0+$/, "$1").replace(/\.0+$/, "");
-}
-
-function formatIndicatorStatusTime(value?: string | null): string {
-  if (!value) return "No check yet";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "No check yet";
-  return `Checked ${new Intl.DateTimeFormat(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).format(date)}`;
 }
 
 type BitunixTicker = {
@@ -1490,6 +1606,9 @@ type ChartPriceLevel = {
 };
 
 function getGridPriceLevels(bot: BotConfig): ChartPriceLevel[] {
+  if (getDataFreshness(bot.positionSyncAvailable, bot.positionSyncUpdatedAt).state !== "fresh") {
+    return [];
+  }
   const takeProfitFraction = (bot.take_profit_percentage ?? 0) / 100;
   const hasValidTakeProfit =
     Number.isFinite(takeProfitFraction) && takeProfitFraction > 0 && takeProfitFraction < 1;
@@ -1497,6 +1616,8 @@ function getGridPriceLevels(bot: BotConfig): ChartPriceLevel[] {
 
   for (const direction of ["long", "short"] as const) {
     const isLong = direction === "long";
+    const positionCount = isLong ? bot.longPositionCount : bot.shortPositionCount;
+    if (!positionCount) continue;
     const savedEntries = isLong ? bot.long_entry_prices : bot.short_entry_prices;
     const savedSequences = isLong ? bot.long_entry_sequences : bot.short_entry_sequences;
     const filledSequences = new Set(isLong
@@ -1701,6 +1822,12 @@ function MarketChart({ symbol, bot }: { symbol: string; bot: BotConfig | null })
     [candles, visibleCandleCount],
   );
   const gridLevels = bot ? getGridPriceLevels(bot) : [];
+  const positionFreshness = bot
+    ? getDataFreshness(bot.positionSyncAvailable, bot.positionSyncUpdatedAt)
+    : { state: "unknown" as const, label: "No strategy selected" };
+  const hasOpenPositions = Boolean(
+    bot && ((bot.longPositionCount ?? 0) > 0 || (bot.shortPositionCount ?? 0) > 0),
+  );
   const knownEntryCount = bot
     ? (bot.long_entry_prices?.length || (bot.lastLongEntryPrice ? 1 : 0)) +
       (bot.short_entry_prices?.length || (bot.lastShortEntryPrice ? 1 : 0))
@@ -1998,12 +2125,17 @@ function MarketChart({ symbol, bot }: { symbol: string; bot: BotConfig | null })
                 rangeId={rangeId}
                 priceLevels={showGridLevels ? gridLevels : []}
               />
-              {bot && !gridLevels.length && filledEntryCount === 0 && (
+              {bot && showGridLevels && !gridLevels.length && (
                 <p className="market-chart-levels-note" role="status">
-                  No recorded open entries are available to plot for this strategy.
+                  {positionFreshness.state !== "fresh"
+                    ? "Grid levels hidden until exchange position data is current."
+                    : hasOpenPositions
+                      ? "No recorded entries are available for the confirmed open position."
+                      : "No open exchange positions; historical grid entries are hidden."}
                 </p>
               )}
-              {showGridLevels && bot && expectedEntryCount > 0 && (
+              {showGridLevels && bot && expectedEntryCount > 0 &&
+                positionFreshness.state === "fresh" && hasOpenPositions && (
                 <p className="market-chart-levels-note" role="status">
                   {visibleEntryCount} open entries · {takeProfitLevelCount} take-profit levels
                   {filledEntryCount > 0 ? ` · ${filledEntryCount} TP-filled entries hidden` : ""}

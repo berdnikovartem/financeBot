@@ -472,6 +472,15 @@ button, input, select { color-scheme: dark; }
 .execution-position strong { display: block; overflow: hidden; margin: 7px 0 3px; color: #e8eaf0; font-family: 'DM Mono', monospace; font-size: 14px; text-overflow: ellipsis; }
 .execution-position.long span { color: #37c896; }
 .execution-position.short span { color: #ef7376; }
+.execution-data-health { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin-bottom: 12px; }
+.execution-data-health-row { min-width: 0; padding: 8px; border: 1px solid #252830; border-radius: 6px; background: #15171c; }
+.execution-data-health-row > span, .execution-data-health-row > strong, .execution-data-health-row > small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.execution-data-health-row > span { color: #9298a3; font-family: 'DM Mono', monospace; font-size: 8px; }
+.execution-data-health-row > strong { margin-top: 5px; font-family: 'DM Mono', monospace; font-size: 8px; }
+.execution-data-health-row > small { margin-top: 4px; color: #777e89; font-family: 'DM Mono', monospace; font-size: 7px; }
+.data-freshness.fresh { color: #39cb91; }
+.data-freshness.stale { color: #e8bd78; }
+.data-freshness.unavailable, .data-freshness.unknown { color: #ef8585; }
 .execution-indicators { padding-top: 10px; border-top: 1px solid #282b32; }
 .execution-indicators-heading { margin-bottom: 7px; }
 .execution-indicators-heading strong { color: #cdd1d9; font-size: 9px; }
@@ -612,6 +621,7 @@ button, input, select { color-scheme: dark; }
   .tradingview-chart-frame, .tradingview-orders-chart { height: 330px; }
   .execution-board-grid { grid-template-columns: 1fr; }
   .execution-board-heading { align-items: flex-start; }
+  .execution-data-health { grid-template-columns: 1fr; }
   .execution-board-refresh { text-align: right; }
   .security-card { min-height: auto; padding: 22px; }
 }

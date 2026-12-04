@@ -83,4 +83,8 @@ public:
                            const std::vector<int>& shortTpFilledEntrySequences);
     bool persistIndicatorState(const std::string& email, const std::string& symbol,
                                const std::vector<IndicatorStatus>& statuses);
+    bool persistSyncHealth(const std::string& email, const std::string& symbol,
+                           bool positionsAvailable, int longPositionCount,
+                           int shortPositionCount, bool ordersAvailable,
+                           int pendingOrderCount);
 };

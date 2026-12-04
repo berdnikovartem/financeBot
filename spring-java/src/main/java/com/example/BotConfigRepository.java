@@ -15,5 +15,5 @@ public interface BotConfigRepository extends JpaRepository<BotConfig, Long> {
     List<BotConfig> findByActiveTrueAndUserIsNull();
     List<BotConfig> findByUserIsNull();
     Optional<BotConfig> findByUserAndSymbol(AppUser user, String symbol);
-    List<BotConfig> findByActiveTrueAndUser_BitunixApiKeyEncryptedIsNotNullAndUser_BitunixApiSecretEncryptedIsNotNull();
+    List<BotConfig> findByUser_BitunixApiKeyEncryptedIsNotNullAndUser_BitunixApiSecretEncryptedIsNotNull();
 }

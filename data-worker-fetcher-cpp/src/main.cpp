@@ -106,6 +106,18 @@ bool persistCycleState(ConfigFetcher& configFetcher, const std::string& email,
                                            shortState.tp_filled_entry_sequences);
 }
 
+void persistSyncHealth(ConfigFetcher& configFetcher, const std::string& email,
+                       const std::string& symbol, bool positionsAvailable,
+                       int longPositionCount, int shortPositionCount,
+                       bool ordersAvailable, int pendingOrderCount) {
+    if (!configFetcher.persistSyncHealth(email, symbol, positionsAvailable,
+                                         longPositionCount, shortPositionCount,
+                                         ordersAvailable, pendingOrderCount)) {
+        std::cerr << " [WORKER STATE] Could not sync exchange health for "
+                  << symbol << "." << std::endl;
+    }
+}
+
 void restoreEntrySequences(PositionState& state, const std::vector<int>& savedSequences) {
     state.entry_sequences = savedSequences;
     if (state.entry_sequences.size() != state.entry_prices.size()) {
@@ -279,7 +291,7 @@ int main() {
             size_t market_count = 0;
             std::unordered_set<std::string> active_strategy_keys;
             for (const auto& session : sessions) market_count += session.configs.size();
-            std::cout << "[INFO] Active markets count: " << market_count
+            std::cout << "[INFO] Tracked markets count: " << market_count
                       << " across " << sessions.size() << " user session(s)" << std::endl;
 
             for (const auto& session : sessions) {
@@ -326,6 +338,11 @@ int main() {
 
                 std::vector<BitunixPosition> open_positions;
                 if (!exchange.getPendingPositions(bot.symbol, open_positions)) {
+                    int pending_order_count = 0;
+                    const bool orders_available =
+                            exchange.getPendingOrderCount(bot.symbol, pending_order_count);
+                    persistSyncHealth(config_fetcher, session.email, bot.symbol, false,
+                                      0, 0, orders_available, pending_order_count);
                     std::cerr << " [POSITION MONITOR] Could not verify " << bot.symbol
                               << "; skipping this scan to avoid duplicating an unknown open position."
                               << std::endl;
@@ -422,22 +439,51 @@ int main() {
                               << bot.symbol << "." << std::endl;
                 }
 
+                const int long_position_count = static_cast<int>(std::count_if(
+                        open_positions.begin(), open_positions.end(),
+                        [](const BitunixPosition& position) { return position.side == "LONG"; }));
+                const int short_position_count = static_cast<int>(std::count_if(
+                        open_positions.begin(), open_positions.end(),
+                        [](const BitunixPosition& position) { return position.side == "SHORT"; }));
+
+                if (!bot.active) {
+                    int pending_order_count = 0;
+                    const bool orders_available =
+                            exchange.getPendingOrderCount(bot.symbol, pending_order_count);
+                    persistSyncHealth(config_fetcher, session.email, bot.symbol, true,
+                                      long_position_count, short_position_count,
+                                      orders_available, pending_order_count);
+                    continue;
+                }
+
                 if (!std::isfinite(bot.take_profit_pct) ||
                     bot.take_profit_pct <= 0.0 || bot.take_profit_pct >= 1.0 ||
                     (bot.take_profit_scope != "CYCLE" && bot.take_profit_scope != "TRADE")) {
+                    int pending_order_count = 0;
+                    const bool orders_available =
+                            exchange.getPendingOrderCount(bot.symbol, pending_order_count);
+                    persistSyncHealth(config_fetcher, session.email, bot.symbol, true,
+                                      long_position_count, short_position_count,
+                                      orders_available, pending_order_count);
                     std::cerr << " [ERROR] Invalid take-profit setting for " << bot.symbol
                               << "; expected 0 < percentage < 100 and scope CYCLE or TRADE."
                               << std::endl;
                     continue;
                 }
+                int pending_order_count = 0;
                 if (!exchange.reconcileCycleTakeProfits(
                             bot.symbol, open_positions, bot.take_profit_pct,
-                            bot.take_profit_scope == "CYCLE")) {
+                            bot.take_profit_scope == "CYCLE", &pending_order_count)) {
+                    persistSyncHealth(config_fetcher, session.email, bot.symbol, true,
+                                      long_position_count, short_position_count, false, 0);
                     std::cerr << " [TP SYNC] Could not reconcile limit take-profits for "
                               << bot.symbol << "; deferring new signals until the next poll."
                               << std::endl;
                     continue;
                 }
+                persistSyncHealth(config_fetcher, session.email, bot.symbol, true,
+                                  long_position_count, short_position_count, true,
+                                  pending_order_count);
                 if (bot.trading_side != "BOTH" && bot.trading_side != "LONG" &&
                     bot.trading_side != "SHORT") {
                     std::cerr << " [ERROR] Invalid trading_side for " << bot.symbol

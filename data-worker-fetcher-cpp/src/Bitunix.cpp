@@ -604,10 +604,29 @@ bool BitunixExchange::getPendingPositions(const std::string& symbol,
     return true;
 }
 
+bool BitunixExchange::getPendingOrderCount(const std::string& symbol, int& count) {
+    json response;
+    if (!signedBitunixRequest(apiKey, apiSecret, "GET",
+                              baseUrl + "/api/v1/futures/trade/get_pending_orders",
+                              {{"symbol", symbol}}, json::object(), response)) {
+        return false;
+    }
+    if (!response.contains("data") || !response["data"].is_object() ||
+        !response["data"].contains("orderList") ||
+        !response["data"]["orderList"].is_array()) {
+        std::cerr << "[Bitunix] Pending orders response is missing its orderList for "
+                  << symbol << std::endl;
+        return false;
+    }
+    count = static_cast<int>(response["data"]["orderList"].size());
+    return true;
+}
+
 bool BitunixExchange::reconcileCycleTakeProfits(const std::string& symbol,
                                                 const std::vector<BitunixPosition>& positions,
                                                 double takeProfitPercentage,
-                                                bool updateOpenPositionOrders) {
+                                                bool updateOpenPositionOrders,
+                                                int* pendingOrderCount) {
     if (apiKey.empty() || apiSecret.empty() || !std::isfinite(takeProfitPercentage) ||
         takeProfitPercentage <= 0.0 || takeProfitPercentage >= 1.0) {
         std::cerr << "[Bitunix] Refusing invalid cycle take-profit configuration for "
@@ -637,6 +656,9 @@ bool BitunixExchange::reconcileCycleTakeProfits(const std::string& symbol,
         return false;
     }
     const auto& pendingOrders = pendingResponse["data"]["orderList"];
+    if (pendingOrderCount) {
+        *pendingOrderCount = static_cast<int>(pendingOrders.size());
+    }
     std::vector<bool> managedOrderHandled(pendingOrders.size(), false);
     auto isManagedCycleOrder = [](const json& order) {
         const std::string clientId = order.value("clientId", std::string());

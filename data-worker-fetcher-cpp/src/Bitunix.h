@@ -35,11 +35,13 @@ public:
                                            const std::vector<int>& entrySequences,
                                            std::unordered_set<int>& checkedSequences,
                                            std::vector<int>& filledSequences);
+    bool getPendingOrderCount(const std::string& symbol, int& count);
     bool getPendingPositions(const std::string& symbol, std::vector<BitunixPosition>& positions);
     bool reconcileCycleTakeProfits(const std::string& symbol,
                                    const std::vector<BitunixPosition>& positions,
                                    double takeProfitPercentage,
-                                   bool updateOpenPositionOrders = true);
+                                   bool updateOpenPositionOrders = true,
+                                   int* pendingOrderCount = nullptr);
 
 
     // Position Management Methods
