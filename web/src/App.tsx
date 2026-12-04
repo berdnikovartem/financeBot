@@ -2025,8 +2025,18 @@ function MarketChart({ symbol, bot }: { symbol: string; bot: BotConfig | null })
             >
               {!activeTakeProfitLevels.length
                 ? positionFreshness.state !== "fresh"
-                  ? "Waiting for position sync"
-                  : orderFreshness.state !== "fresh" ? "Waiting for order sync" : "No orders yet"
+                  ? positionFreshness.state === "unavailable"
+                    ? "Position sync unavailable"
+                    : positionFreshness.state === "stale"
+                      ? "Positions stale"
+                      : "Waiting for position sync"
+                  : orderFreshness.state === "unavailable"
+                    ? "Order sync unavailable"
+                    : orderFreshness.state === "stale"
+                      ? "Orders stale"
+                      : orderFreshness.state === "unknown"
+                        ? "Waiting for order sync"
+                        : "No orders yet"
                 : showActiveTakeProfits ? "Hide TP orders" : "Show TP orders"}
               <span aria-hidden="true">
                 {activeTakeProfitLevels.length ? showActiveTakeProfits ? "−" : "+" : "·"}

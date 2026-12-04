@@ -9,11 +9,11 @@ int main() {
     int pendingOrderCount = 0;
     const json pendingOrders = json::array({
         {{"orderId", "long-tp"}, {"clientId", "fbtr-long"}, {"symbol", "XRPUSDT"},
-         {"orderType", "LIMIT"}, {"tradeSide", "CLOSE"}, {"side", "SELL"}, {"price", "0.92"}},
+         {"type", "LIMIT"}, {"side", "SELL"}, {"price", "0.92"}},
         {{"orderId", "short-tp"}, {"clientId", "fbcy-short"}, {"symbol", "XRPUSDT"},
-         {"orderType", "LIMIT"}, {"tradeSide", "CLOSE"}, {"side", "BUY"}, {"price", 0.81}},
+         {"type", "LIMIT"}, {"side", "BUY"}, {"price", 0.81}},
         {{"orderId", "manual-order"}, {"clientId", "manual"}, {"symbol", "XRPUSDT"},
-         {"orderType", "LIMIT"}, {"tradeSide", "CLOSE"}, {"side", "SELL"}, {"price", 0.95}}
+         {"type", "LIMIT"}, {"side", "SELL"}, {"price", 0.95}}
     });
 
     if (!pending_take_profit::parse(pendingOrders, "XRPUSDT", orders, pendingOrderCount) ||
@@ -29,7 +29,7 @@ int main() {
     const int previousCount = pendingOrderCount;
     const json malformedManagedOrder = json::array({
         {{"orderId", "bad-tp"}, {"clientId", "fbtr-invalid"}, {"symbol", "XRPUSDT"},
-         {"orderType", "LIMIT"}, {"tradeSide", "CLOSE"}, {"side", "SELL"}}
+         {"type", "LIMIT"}, {"side", "SELL"}}
     });
     if (pending_take_profit::parse(
                 malformedManagedOrder, "XRPUSDT", orders, pendingOrderCount) ||

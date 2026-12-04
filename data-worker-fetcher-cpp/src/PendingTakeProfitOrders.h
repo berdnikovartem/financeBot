@@ -41,9 +41,6 @@ inline bool parse(const json& pendingOrders, const std::string& symbol,
         if (orderType.empty()) orderType = stringField(order, "type");
         std::transform(orderType.begin(), orderType.end(), orderType.begin(),
                        [](unsigned char character) { return static_cast<char>(std::toupper(character)); });
-        std::string tradeSide = stringField(order, "tradeSide");
-        std::transform(tradeSide.begin(), tradeSide.end(), tradeSide.begin(),
-                       [](unsigned char character) { return static_cast<char>(std::toupper(character)); });
         std::string side = stringField(order, "side");
         std::transform(side.begin(), side.end(), side.begin(),
                        [](unsigned char character) { return static_cast<char>(std::toupper(character)); });
@@ -62,8 +59,7 @@ inline bool parse(const json& pendingOrders, const std::string& symbol,
         const std::string direction = side == "SELL" ? "LONG" : side == "BUY" ? "SHORT" : "";
         const std::string orderId = stringField(order, "orderId");
         if ((!orderSymbol.empty() && orderSymbol != symbol) || orderType != "LIMIT" ||
-            tradeSide != "CLOSE" || orderId.empty() || direction.empty() ||
-            !std::isfinite(price) || price <= 0.0) {
+            orderId.empty() || direction.empty() || !std::isfinite(price) || price <= 0.0) {
             return false;
         }
         parsedOrders.push_back({orderId, direction, price});
