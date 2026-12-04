@@ -1,4 +1,5 @@
 #include "Bitunix.h"
+#include "PendingTakeProfitOrders.h"
 
 #include "Bitunix.h"
 #include <algorithm>
@@ -624,6 +625,31 @@ bool BitunixExchange::getPendingOrderCount(const std::string& symbol, int& count
         return false;
     }
     count = static_cast<int>(response["data"]["orderList"].size());
+    return true;
+}
+
+bool BitunixExchange::getPendingBotTakeProfitOrders(
+        const std::string& symbol, std::vector<ActiveTakeProfitOrder>& orders,
+        int& pendingOrderCount) {
+    json response;
+    if (!signedBitunixRequest(apiKey, apiSecret, "GET",
+                              baseUrl + "/api/v1/futures/trade/get_pending_orders",
+                              {{"symbol", symbol}}, json::object(), response)) {
+        return false;
+    }
+    if (!response.contains("data") || !response["data"].is_object() ||
+        !response["data"].contains("orderList") ||
+        !response["data"]["orderList"].is_array()) {
+        std::cerr << "[Bitunix] Pending orders response is missing its orderList for "
+                  << symbol << std::endl;
+        return false;
+    }
+    if (!pending_take_profit::parse(response["data"]["orderList"], symbol,
+                                    orders, pendingOrderCount)) {
+        std::cerr << "[Bitunix] Could not safely parse pending take-profit orders for "
+                  << symbol << "; refusing to publish inferred chart levels." << std::endl;
+        return false;
+    }
     return true;
 }
 

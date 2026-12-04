@@ -1,4 +1,5 @@
 #pragma once
+#include "ActiveTakeProfitOrder.h"
 #include <string>
 #include <vector>
 
@@ -86,5 +87,6 @@ public:
     bool persistSyncHealth(const std::string& email, const std::string& symbol,
                            bool positionsAvailable, int longPositionCount,
                            int shortPositionCount, bool ordersAvailable,
-                           int pendingOrderCount);
+                           int pendingOrderCount,
+                           const std::vector<ActiveTakeProfitOrder>& activeTakeProfitOrders);
 };

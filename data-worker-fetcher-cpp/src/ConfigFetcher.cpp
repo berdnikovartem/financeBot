@@ -462,11 +462,31 @@ bool ConfigFetcher::persistIndicatorState(const std::string& email, const std::s
 bool ConfigFetcher::persistSyncHealth(const std::string& email, const std::string& symbol,
                                       bool positionsAvailable, int longPositionCount,
                                       int shortPositionCount, bool ordersAvailable,
-                                      int pendingOrderCount) {
+                                      int pendingOrderCount,
+                                      const std::vector<ActiveTakeProfitOrder>& activeTakeProfitOrders) {
     if (email.empty() || symbol.empty() || longPositionCount < 0 ||
         shortPositionCount < 0 || pendingOrderCount < 0) {
         std::cerr << "[WORKER STATE] Refusing invalid sync health for " << symbol << std::endl;
         return false;
+    }
+
+    json activeOrders = nullptr;
+    if (ordersAvailable) {
+        activeOrders = json::array();
+        for (const auto& order : activeTakeProfitOrders) {
+            if (order.order_id.empty() ||
+                (order.direction != "LONG" && order.direction != "SHORT") ||
+                !std::isfinite(order.price) || order.price <= 0.0) {
+                std::cerr << "[WORKER STATE] Refusing invalid active TP order for "
+                          << symbol << std::endl;
+                return false;
+            }
+            activeOrders.push_back({
+                {"orderId", order.order_id},
+                {"direction", order.direction},
+                {"price", order.price}
+            });
+        }
     }
 
     CURL* curl = curl_easy_init();
@@ -484,7 +504,8 @@ bool ConfigFetcher::persistSyncHealth(const std::string& email, const std::strin
         {"longPositionCount", positionsAvailable ? json(longPositionCount) : json(nullptr)},
         {"shortPositionCount", positionsAvailable ? json(shortPositionCount) : json(nullptr)},
         {"ordersAvailable", ordersAvailable},
-        {"pendingOrderCount", ordersAvailable ? json(pendingOrderCount) : json(nullptr)}
+        {"pendingOrderCount", ordersAvailable ? json(pendingOrderCount) : json(nullptr)},
+        {"activeTakeProfitOrders", activeOrders}
     }.dump();
     curl_slist* headers = addWorkerHeaders(nullptr);
     headers = curl_slist_append(headers, "Content-Type: application/json");

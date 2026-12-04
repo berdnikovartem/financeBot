@@ -99,6 +99,10 @@ public class BotConfig{
     @Column(name = "pending_order_count")
     private Integer pendingOrderCount;
 
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "active_take_profit_orders", columnDefinition = "jsonb")
+    private List<Map<String, Object>> activeTakeProfitOrders = new ArrayList<>();
+
     @Transient
     private boolean workerStateUpdate;
 
@@ -380,6 +384,15 @@ public class BotConfig{
 
     public void setPendingOrderCount(Integer pendingOrderCount) {
         this.pendingOrderCount = pendingOrderCount;
+    }
+
+    public List<Map<String, Object>> getActiveTakeProfitOrders() {
+        return activeTakeProfitOrders == null ? List.of() : activeTakeProfitOrders;
+    }
+
+    public void setActiveTakeProfitOrders(List<Map<String, Object>> activeTakeProfitOrders) {
+        this.activeTakeProfitOrders = activeTakeProfitOrders == null
+                ? new ArrayList<>() : new ArrayList<>(activeTakeProfitOrders);
     }
 
     public void markWorkerStateUpdate() {

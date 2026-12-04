@@ -79,7 +79,8 @@ public class WorkerSessionsController {
                 request.positionsAvailable() == null || request.ordersAvailable() == null ||
                 (request.positionsAvailable() && !validPositionCounts(
                         request.longPositionCount(), request.shortPositionCount())) ||
-                (request.ordersAvailable() && !validCount(request.pendingOrderCount()))) {
+                (request.ordersAvailable() && (!validCount(request.pendingOrderCount()) ||
+                        !validActiveTakeProfitOrders(request.activeTakeProfitOrders())))) {
             return ResponseEntity.badRequest().build();
         }
 
@@ -102,6 +103,14 @@ public class WorkerSessionsController {
         if (request.ordersAvailable()) {
             config.setOrderSyncUpdatedAt(Instant.now());
             config.setPendingOrderCount(request.pendingOrderCount());
+            config.setActiveTakeProfitOrders(request.activeTakeProfitOrders() == null
+                    ? List.of()
+                    : request.activeTakeProfitOrders().stream()
+                            .map(order -> Map.<String, Object>of(
+                                    "orderId", order.orderId(),
+                                    "direction", order.direction(),
+                                    "price", order.price()))
+                            .toList());
         }
         config.markWorkerStateUpdate();
         configs.save(config);
@@ -227,6 +236,15 @@ public class WorkerSessionsController {
         return count != null && count >= 0 && count <= 10000;
     }
 
+    private static boolean validActiveTakeProfitOrders(List<ActiveTakeProfitOrder> orders) {
+        return orders == null || (orders.size() <= 10000 && orders.stream().allMatch(order ->
+                order != null && order.orderId() != null && !order.orderId().isBlank() &&
+                        order.orderId().length() <= 128 &&
+                        order.direction() != null &&
+                        List.of("LONG", "SHORT").contains(order.direction()) &&
+                        order.price() != null && Double.isFinite(order.price()) && order.price() > 0.0));
+    }
+
     private static boolean validEntryPrices(List<Double> entryPrices, int tradeCount,
                                             double lastEntryPrice, List<Integer> sequences,
                                             List<Integer> filledSequences) {
@@ -313,9 +331,13 @@ public class WorkerSessionsController {
     public record IndicatorStateUpdate(String email, String symbol, List<IndicatorStatus> indicators) {
     }
 
+    public record ActiveTakeProfitOrder(String orderId, String direction, Double price) {
+    }
+
     public record SyncHealthUpdate(String email, String symbol, Boolean positionsAvailable,
                                    Integer longPositionCount, Integer shortPositionCount,
-                                   Boolean ordersAvailable, Integer pendingOrderCount) {
+                                   Boolean ordersAvailable, Integer pendingOrderCount,
+                                   List<ActiveTakeProfitOrder> activeTakeProfitOrders) {
     }
 
     public record IndicatorStatus(String type, String label, String timeframe, Boolean evaluated,

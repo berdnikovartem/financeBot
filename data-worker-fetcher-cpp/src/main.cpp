@@ -109,10 +109,12 @@ bool persistCycleState(ConfigFetcher& configFetcher, const std::string& email,
 void persistSyncHealth(ConfigFetcher& configFetcher, const std::string& email,
                        const std::string& symbol, bool positionsAvailable,
                        int longPositionCount, int shortPositionCount,
-                       bool ordersAvailable, int pendingOrderCount) {
+                       bool ordersAvailable, int pendingOrderCount,
+                       const std::vector<ActiveTakeProfitOrder>& activeTakeProfitOrders) {
     if (!configFetcher.persistSyncHealth(email, symbol, positionsAvailable,
                                          longPositionCount, shortPositionCount,
-                                         ordersAvailable, pendingOrderCount)) {
+                                         ordersAvailable, pendingOrderCount,
+                                         activeTakeProfitOrders)) {
         std::cerr << " [WORKER STATE] Could not sync exchange health for "
                   << symbol << "." << std::endl;
     }
@@ -339,10 +341,12 @@ int main() {
                 std::vector<BitunixPosition> open_positions;
                 if (!exchange.getPendingPositions(bot.symbol, open_positions)) {
                     int pending_order_count = 0;
-                    const bool orders_available =
-                            exchange.getPendingOrderCount(bot.symbol, pending_order_count);
+                    std::vector<ActiveTakeProfitOrder> active_take_profit_orders;
+                    const bool orders_available = exchange.getPendingBotTakeProfitOrders(
+                            bot.symbol, active_take_profit_orders, pending_order_count);
                     persistSyncHealth(config_fetcher, session.email, bot.symbol, false,
-                                      0, 0, orders_available, pending_order_count);
+                                      0, 0, orders_available, pending_order_count,
+                                      active_take_profit_orders);
                     std::cerr << " [POSITION MONITOR] Could not verify " << bot.symbol
                               << "; skipping this scan to avoid duplicating an unknown open position."
                               << std::endl;
@@ -451,12 +455,13 @@ int main() {
 
                 if (!bot.active) {
                     int pending_order_count = 0;
-                    const bool orders_available =
-                            exchange.getPendingOrderCount(bot.symbol, pending_order_count) &&
-                            trade_tp_sync_available;
+                    std::vector<ActiveTakeProfitOrder> active_take_profit_orders;
+                    const bool orders_available = exchange.getPendingBotTakeProfitOrders(
+                            bot.symbol, active_take_profit_orders, pending_order_count);
                     persistSyncHealth(config_fetcher, session.email, bot.symbol, true,
                                       long_position_count, short_position_count,
-                                      orders_available, pending_order_count);
+                                      orders_available, pending_order_count,
+                                      active_take_profit_orders);
                     continue;
                 }
 
@@ -464,43 +469,51 @@ int main() {
                     bot.take_profit_pct <= 0.0 || bot.take_profit_pct >= 1.0 ||
                     (bot.take_profit_scope != "CYCLE" && bot.take_profit_scope != "TRADE")) {
                     int pending_order_count = 0;
-                    const bool orders_available =
-                            exchange.getPendingOrderCount(bot.symbol, pending_order_count) &&
-                            trade_tp_sync_available;
+                    std::vector<ActiveTakeProfitOrder> active_take_profit_orders;
+                    const bool orders_available = exchange.getPendingBotTakeProfitOrders(
+                            bot.symbol, active_take_profit_orders, pending_order_count);
                     persistSyncHealth(config_fetcher, session.email, bot.symbol, true,
                                       long_position_count, short_position_count,
-                                      orders_available, pending_order_count);
+                                      orders_available, pending_order_count,
+                                      active_take_profit_orders);
                     std::cerr << " [ERROR] Invalid take-profit setting for " << bot.symbol
                               << "; expected 0 < percentage < 100 and scope CYCLE or TRADE."
                               << std::endl;
                     continue;
                 }
                 int pending_order_count = 0;
-                bool order_sync_available = false;
+                std::vector<ActiveTakeProfitOrder> active_take_profit_orders;
+                bool cycle_tp_sync_available = true;
                 bool defer_entries_for_tp_sync = false;
                 if (bot.take_profit_scope == "CYCLE") {
-                    order_sync_available = exchange.reconcileCycleTakeProfits(
+                    cycle_tp_sync_available = exchange.reconcileCycleTakeProfits(
                             bot.symbol, open_positions, bot.take_profit_pct, true,
-                            &pending_order_count) && trade_tp_sync_available;
-                    defer_entries_for_tp_sync = !order_sync_available;
-                    if (!order_sync_available) {
+                            &pending_order_count);
+                    if (!cycle_tp_sync_available) {
                         std::cerr << " [TP SYNC] Could not reconcile cycle take-profits for "
                                   << bot.symbol << "; refreshing indicators but deferring new entries."
                                   << std::endl;
                     }
-                } else {
-                    order_sync_available =
-                            exchange.getPendingOrderCount(bot.symbol, pending_order_count) &&
-                            trade_tp_sync_available;
-                    if (!order_sync_available) {
-                        std::cerr << " [DCA ORDER SYNC] Could not read pending orders for "
-                                  << bot.symbol << "; per-entry TP management remains separate from "
-                                  << "cycle TP reconciliation." << std::endl;
-                    }
+                }
+                const bool order_snapshot_available = exchange.getPendingBotTakeProfitOrders(
+                        bot.symbol, active_take_profit_orders, pending_order_count);
+                const bool order_sync_available = order_snapshot_available;
+                defer_entries_for_tp_sync =
+                        bot.take_profit_scope == "CYCLE" &&
+                        (!cycle_tp_sync_available || !order_snapshot_available);
+                if (!order_sync_available && bot.take_profit_scope == "TRADE") {
+                    std::cerr << " [DCA ORDER SYNC] Could not read pending orders for "
+                              << bot.symbol << "; per-entry TP management remains separate from "
+                              << "cycle TP reconciliation." << std::endl;
+                }
+                if (!trade_tp_sync_available) {
+                    std::cerr << " [DCA TP TRACKING] Could not verify one or more historical TP fills for "
+                              << bot.symbol << "; pending-order sync status is reported separately."
+                              << std::endl;
                 }
                 persistSyncHealth(config_fetcher, session.email, bot.symbol, true,
                                   long_position_count, short_position_count, order_sync_available,
-                                  pending_order_count);
+                                  pending_order_count, active_take_profit_orders);
 
                 bool is_oversold = !bot.rsi_indicators.empty();
                 bool is_overbought = !bot.rsi_indicators.empty();

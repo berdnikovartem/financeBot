@@ -1,4 +1,5 @@
 #pragma once
+#include "ActiveTakeProfitOrder.h"
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -35,6 +36,9 @@ public:
                                            const std::vector<int>& entrySequences,
                                            std::unordered_set<int>& checkedSequences,
                                            std::vector<int>& filledSequences);
+    bool getPendingBotTakeProfitOrders(const std::string& symbol,
+                                       std::vector<ActiveTakeProfitOrder>& orders,
+                                       int& pendingOrderCount);
     bool getPendingOrderCount(const std::string& symbol, int& count);
     bool getPendingPositions(const std::string& symbol, std::vector<BitunixPosition>& positions);
     bool reconcileCycleTakeProfits(const std::string& symbol,

@@ -53,6 +53,11 @@ export type BotConfig = {
   orderSyncAvailable?: boolean | null
   orderSyncUpdatedAt?: string | null
   pendingOrderCount?: number | null
+  activeTakeProfitOrders?: Array<{
+    orderId: string
+    direction: 'LONG' | 'SHORT'
+    price: number
+  }>
   last_long_price: number
   last_short_price: number
   parameters: ParametersDto
