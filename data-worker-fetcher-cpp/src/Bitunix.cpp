@@ -1,4 +1,5 @@
 #include "Bitunix.h"
+#include "CycleTakeProfitOrderPlan.h"
 #include "PendingTakeProfitOrders.h"
 
 #include "Bitunix.h"
@@ -709,6 +710,8 @@ bool BitunixExchange::reconcileCycleTakeProfits(const std::string& symbol,
         if (!signedBitunixRequest(apiKey, apiSecret, "POST",
                                   baseUrl + "/api/v1/futures/trade/cancel_orders",
                                   {}, cancelBody, cancelResponse)) {
+            std::cerr << "[Bitunix] Failed to cancel stale cycle TP order " << orderId
+                      << " for " << symbol << "." << std::endl;
             return false;
         }
         const auto& data = cancelResponse["data"];
@@ -754,31 +757,29 @@ bool BitunixExchange::reconcileCycleTakeProfits(const std::string& symbol,
         const std::string closeSide = position.side == "LONG" ? "SELL" : "BUY";
         const std::string clientPrefix = prefixForPosition(position.position_id);
         if (!updateOpenPositionOrders) continue;
-        int keptOrder = -1;
-        std::vector<std::size_t> positionOrderIndexes;
-
-        for (std::size_t index = 0; index < pendingOrders.size(); ++index) {
-            const auto& order = pendingOrders[index];
-            const std::string clientId = order.value("clientId", std::string());
-            if (clientId.rfind(clientPrefix, 0) != 0) continue;
+        const auto orderPlan = cycle_take_profit::planOrders(
+                pendingOrders, clientPrefix, symbol, closeSide,
+                normalizedQuantity, std::stod(targetPrice));
+        for (const std::size_t index : orderPlan.managed_order_indexes) {
             managedOrderHandled[index] = true;
-            positionOrderIndexes.push_back(index);
-            const std::string orderType = order.value("orderType", order.value("type", std::string()));
-            bool matches = false;
-            try {
-                matches = order.value("symbol", std::string()) == symbol &&
-                          order.value("side", std::string()) == closeSide &&
-                          orderType == "LIMIT" &&
-                          std::abs(jsonNumber(order.at("qty")) - normalizedQuantity) < 1e-10 &&
-                          std::abs(jsonNumber(order.at("price")) - std::stod(targetPrice)) < 1e-10;
-            } catch (const std::exception&) {
-                matches = false;
+        }
+        bool replacementReady = true;
+        if (orderPlan.kept_order_index < 0) {
+            for (const std::size_t index : orderPlan.managed_order_indexes) {
+                if (!cancelOrder(pendingOrders[index])) {
+                    success = false;
+                    replacementReady = false;
+                }
             }
-            if (matches && keptOrder < 0) {
-                keptOrder = static_cast<int>(index);
+        } else {
+            for (const std::size_t index : orderPlan.managed_order_indexes) {
+                if (static_cast<int>(index) != orderPlan.kept_order_index &&
+                    !cancelOrder(pendingOrders[index])) {
+                    success = false;
+                }
             }
         }
-        if (keptOrder < 0) {
+        if (orderPlan.kept_order_index < 0 && replacementReady) {
             const std::string clientId = clientPrefix + createNonce().substr(0, 8);
             const json orderBody = {
                 {"symbol", symbol},
@@ -796,15 +797,14 @@ bool BitunixExchange::reconcileCycleTakeProfits(const std::string& symbol,
             if (!signedBitunixRequest(apiKey, apiSecret, "POST",
                                       baseUrl + "/api/v1/futures/trade/place_order",
                                       {}, orderBody, orderResponse)) {
+                std::cerr << "[Bitunix] Failed to place cycle TP for " << symbol << " "
+                          << position.side << " position " << position.position_id
+                          << " qty " << quantity << " at " << targetPrice << "."
+                          << std::endl;
                 return false;
             }
             std::cout << "[Bitunix] Placed cycle take-profit LIMIT for " << symbol << " "
                       << position.side << " qty " << quantity << " at " << targetPrice << std::endl;
-        }
-        for (const std::size_t index : positionOrderIndexes) {
-            if (static_cast<int>(index) != keptOrder && !cancelOrder(pendingOrders[index])) {
-                success = false;
-            }
         }
     }
 

@@ -336,6 +336,9 @@ int main() {
                           << " | Hammer indicators: " << bot.hammer_indicators.size()
                           << " | Volume indicators: " << bot.volume_indicators.size()
                           << " | Trading side: " << bot.trading_side
+                          << " | TP mode: "
+                          << (bot.take_profit_scope == "CYCLE" ? "DCA (full cycle)"
+                              : bot.take_profit_scope == "TRADE" ? "Grid (per entry)" : "INVALID")
                           << " | Step distance: " << bot.price_step_percentage << "%" << std::endl;
 
                 std::vector<BitunixPosition> open_positions;
@@ -490,7 +493,7 @@ int main() {
                             bot.symbol, open_positions, bot.take_profit_pct, true,
                             &pending_order_count);
                     if (!cycle_tp_sync_available) {
-                        std::cerr << " [TP SYNC] Could not reconcile cycle take-profits for "
+                        std::cerr << " [DCA TP SYNC] Could not reconcile full-cycle take-profits for "
                                   << bot.symbol << "; refreshing indicators but deferring new entries."
                                   << std::endl;
                     }
@@ -502,12 +505,12 @@ int main() {
                         bot.take_profit_scope == "CYCLE" &&
                         (!cycle_tp_sync_available || !order_snapshot_available);
                 if (!order_sync_available && bot.take_profit_scope == "TRADE") {
-                    std::cerr << " [DCA ORDER SYNC] Could not read pending orders for "
+                    std::cerr << " [GRID PER-ENTRY ORDER SYNC] Could not read pending orders for "
                               << bot.symbol << "; per-entry TP management remains separate from "
                               << "cycle TP reconciliation." << std::endl;
                 }
                 if (!trade_tp_sync_available) {
-                    std::cerr << " [DCA TP TRACKING] Could not verify one or more historical TP fills for "
+                    std::cerr << " [GRID PER-ENTRY TP TRACKING] Could not verify one or more historical TP fills for "
                               << bot.symbol << "; pending-order sync status is reported separately."
                               << std::endl;
                 }
@@ -563,6 +566,11 @@ int main() {
                             bot.symbol, indicator.timeframe, indicator.multiplier);
                     const bool passed = surge.value_or(false);
                     all_volume_surges = all_volume_surges && passed && surge.has_value();
+                    std::cout << "       -> Volume (" << indicator.timeframe << ", ×"
+                              << indicator.multiplier << "): "
+                              << (surge.has_value() ? (passed ? "passed" : "failed")
+                                                    : "unavailable")
+                              << std::endl;
                     indicator_statuses.push_back({
                             "VOLUME", "Volume ×" + std::to_string(indicator.multiplier),
                             indicator.timeframe, surge.has_value(), passed, passed});
@@ -618,6 +626,12 @@ int main() {
                     }
                     all_bullish_hammers = all_bullish_hammers && bullish_hammer;
                     all_bearish_hammers = all_bearish_hammers && bearish_hammer;
+                    std::cout << "       -> Hammer (" << hammer.timeframe << ", ×"
+                              << hammer.multiplier << "): "
+                              << (evaluated ? "evaluated" : "unavailable")
+                              << ", bullish=" << (bullish_hammer ? "yes" : "no")
+                              << ", bearish=" << (bearish_hammer ? "yes" : "no")
+                              << std::endl;
                     indicator_statuses.push_back({
                             "HAMMER", "Hammer ×" + std::to_string(hammer.multiplier),
                             hammer.timeframe, evaluated, bullish_hammer, bearish_hammer});

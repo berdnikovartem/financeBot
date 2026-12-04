@@ -54,4 +54,14 @@ if(BUILD_TESTING)
             nlohmann_json::nlohmann_json
     )
     add_test(NAME pending_take_profit_orders_tests COMMAND pending_take_profit_orders_tests)
+
+    add_executable(cycle_take_profit_order_plan_tests
+            tests/CycleTakeProfitOrderPlanTests.cpp
+    )
+    target_include_directories(cycle_take_profit_order_plan_tests PRIVATE src)
+    target_link_libraries(cycle_take_profit_order_plan_tests
+            PRIVATE
+            nlohmann_json::nlohmann_json
+    )
+    add_test(NAME cycle_take_profit_order_plan_tests COMMAND cycle_take_profit_order_plan_tests)
 endif()

@@ -784,7 +784,7 @@ function ExecutionBoard({
                     <div>
                       <strong>{bot.symbol}</strong>
                       <small>
-                        {bot.parameters?.take_profit_scope === "TRADE" ? "DCA" : "GRID"} ·{" "}
+                        {bot.parameters?.take_profit_scope === "CYCLE" ? "DCA" : "GRID"} ·{" "}
                         {bot.parameters?.trading_side ?? "BOTH"} · {bot.active ? "RUNNING" : "PAUSED"}
                       </small>
                     </div>
@@ -2475,11 +2475,11 @@ function BotEditor({
             }
             disabled={saving}
           >
-            <option value="CYCLE">Grid bot · TP on full position</option>
-            <option value="TRADE">DCA · TP per grid entry</option>
+            <option value="CYCLE">DCA · TP on full cycle</option>
+            <option value="TRADE">Grid strategy · TP per grid entry</option>
           </select>
           <small className="take-profit-help">
-            Grid bot manages one TP for the full position; DCA places a separate TP for each entry.
+            DCA manages one TP for the full cycle; Grid strategy places a separate TP for each entry.
           </small>
         </label>
         <label className="field">
