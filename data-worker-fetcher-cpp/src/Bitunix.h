@@ -1,5 +1,6 @@
 #pragma once
 #include "ActiveTakeProfitOrder.h"
+#include "PositionEntryFills.h"
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -41,6 +42,8 @@ public:
                                        int& pendingOrderCount);
     bool getPendingOrderCount(const std::string& symbol, int& count);
     bool getPendingPositions(const std::string& symbol, std::vector<BitunixPosition>& positions);
+    bool getPositionEntryFills(const std::string& symbol, const BitunixPosition& position,
+                               std::vector<PositionEntryFill>& fills);
     bool reconcileCycleTakeProfits(const std::string& symbol,
                                    const std::vector<BitunixPosition>& positions,
                                    double takeProfitPercentage,

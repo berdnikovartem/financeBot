@@ -611,6 +611,84 @@ bool BitunixExchange::getPendingPositions(const std::string& symbol,
     return true;
 }
 
+bool BitunixExchange::getPositionEntryFills(const std::string& symbol,
+                                           const BitunixPosition& position,
+                                           std::vector<PositionEntryFill>& fills) {
+    if (apiKey.empty() || apiSecret.empty() || position.position_id.empty() ||
+        (position.side != "LONG" && position.side != "SHORT")) {
+        std::cerr << "[Bitunix] Refusing entry-fill lookup with invalid position data for "
+                  << symbol << std::endl;
+        return false;
+    }
+
+    constexpr int pageSize = 100;
+    constexpr int maximumTradeRows = 10000;
+    json trades = json::array();
+    int skip = 0;
+    int total = -1;
+    do {
+        json response;
+        if (!signedBitunixRequest(
+                    apiKey, apiSecret, "GET",
+                    baseUrl + "/api/v1/futures/trade/get_history_trades",
+                    {{"limit", std::to_string(pageSize)},
+                     {"positionId", position.position_id},
+                     {"skip", std::to_string(skip)},
+                     {"symbol", symbol}},
+                    json::object(), response)) {
+            std::cerr << "[Bitunix] Could not fetch entry fills for " << symbol
+                      << " position " << position.position_id << "." << std::endl;
+            return false;
+        }
+        if (!response.contains("data") || !response["data"].is_object() ||
+            !response["data"].contains("tradeList") ||
+            !response["data"]["tradeList"].is_array() ||
+            !response["data"].contains("total")) {
+            std::cerr << "[Bitunix] History-trades response is incomplete for "
+                      << symbol << " position " << position.position_id << "." << std::endl;
+            return false;
+        }
+
+        const auto& page = response["data"]["tradeList"];
+        const auto& totalValue = response["data"]["total"];
+        long long responseTotal = -1;
+        if (totalValue.is_number_unsigned()) {
+            const auto unsignedTotal = totalValue.get<unsigned long long>();
+            if (unsignedTotal <= static_cast<unsigned long long>(maximumTradeRows)) {
+                responseTotal = static_cast<long long>(unsignedTotal);
+            }
+        } else if (totalValue.is_number_integer()) {
+            responseTotal = totalValue.get<long long>();
+        }
+        if (responseTotal < 0 || responseTotal > maximumTradeRows ||
+            (total >= 0 && responseTotal != total) ||
+            page.size() > static_cast<std::size_t>(pageSize) ||
+            skip + static_cast<int>(page.size()) > responseTotal ||
+            skip + static_cast<int>(page.size()) > maximumTradeRows) {
+            std::cerr << "[Bitunix] History-trades pagination is inconsistent or exceeds the safe "
+                      << "entry-fill limit for "
+                      << symbol << "." << std::endl;
+            return false;
+        }
+        total = static_cast<int>(responseTotal);
+        for (const auto& trade : page) trades.push_back(trade);
+        if (page.empty() && skip < total) {
+            std::cerr << "[Bitunix] History-trades pagination stopped early for "
+                      << symbol << "." << std::endl;
+            return false;
+        }
+        skip += static_cast<int>(page.size());
+    } while (skip < total);
+
+    const std::string entrySide = position.side == "LONG" ? "BUY" : "SELL";
+    if (!position_entry_fills::parse(trades, entrySide, fills)) {
+        std::cerr << "[Bitunix] Could not safely parse entry fills for " << symbol
+                  << " position " << position.position_id << "." << std::endl;
+        return false;
+    }
+    return true;
+}
+
 bool BitunixExchange::getPendingOrderCount(const std::string& symbol, int& count) {
     json response;
     if (!signedBitunixRequest(apiKey, apiSecret, "GET",

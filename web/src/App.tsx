@@ -1609,13 +1609,39 @@ type ChartPriceLevel = {
   price: number;
   label: string;
   direction: "long" | "short";
-  kind: "entry" | "take-profit";
+  kind: "entry" | "grid-entry" | "take-profit";
 };
 
 function getActivePositionEntryLevels(bot: BotConfig): ChartPriceLevel[] {
   const positionsAreFresh =
     getDataFreshness(bot.positionSyncAvailable, bot.positionSyncUpdatedAt).state === "fresh";
   if (!positionsAreFresh) return [];
+
+  if (bot.parameters?.take_profit_scope === "TRADE") {
+    const seenEntries = new Set<string>();
+    const gridEntries = (bot.activePositionEntries ?? []).flatMap((entry) => {
+      if ((entry.direction !== "LONG" && entry.direction !== "SHORT") ||
+          !Number.isInteger(entry.entrySequence) || entry.entrySequence <= 0 ||
+          !Number.isFinite(entry.price) || entry.price <= 0 ||
+          (entry.direction === "LONG" && (bot.longPositionCount ?? 0) <= 0) ||
+          (entry.direction === "SHORT" && (bot.shortPositionCount ?? 0) <= 0)) {
+        return [];
+      }
+      const direction: ChartPriceLevel["direction"] =
+        entry.direction === "LONG" ? "long" : "short";
+      const id = `${direction}-grid-entry-${entry.entrySequence}`;
+      if (seenEntries.has(id)) return [];
+      seenEntries.add(id);
+      return [{
+        id,
+        price: entry.price,
+        label: `${direction === "long" ? "Long" : "Short"} grid entry #${entry.entrySequence}`,
+        direction,
+        kind: "grid-entry" as const,
+      }];
+    });
+    if (gridEntries.length) return gridEntries;
+  }
 
   const getSideLevel = (
     side: "LONG" | "SHORT",
@@ -1819,6 +1845,10 @@ function MarketChart({ symbol, bot }: { symbol: string; bot: BotConfig | null })
   const activePositionEntryLevels = bot ? getActivePositionEntryLevels(bot) : [];
   const activeTakeProfitLevels = bot ? getActiveTakeProfitLevels(bot) : [];
   const activeChartLevels = [...activePositionEntryLevels, ...activeTakeProfitLevels];
+  const isGridStrategy = bot?.parameters?.take_profit_scope === "TRADE";
+  const hasVerifiedGridEntries = activePositionEntryLevels.some(
+    (level) => level.kind === "grid-entry",
+  );
   const positionFreshness = bot
     ? getDataFreshness(bot.positionSyncAvailable, bot.positionSyncUpdatedAt)
     : { state: "unknown" as const, label: "No strategy selected" };
@@ -2145,7 +2175,11 @@ function MarketChart({ symbol, bot }: { symbol: string; bot: BotConfig | null })
               )}
               {showActiveLevels && activeChartLevels.length > 0 && (
                 <p className="market-chart-levels-note" role="status">
-                  {activePositionEntryLevels.length} current position average-entry levels
+                  {hasVerifiedGridEntries
+                    ? `${activePositionEntryLevels.length} active grid entries`
+                    : isGridStrategy
+                      ? `${activePositionEntryLevels.length} aggregate position average-entry levels · grid fills unverified`
+                      : `${activePositionEntryLevels.length} current DCA position average-entry levels`}
                   {" · "}
                   {orderFreshness.state === "fresh"
                     ? `${activeTakeProfitLevels.length} active exchange TP orders`
@@ -2325,11 +2359,11 @@ function TradingViewOrdersChart({
     priceLinesRef.current = priceLevelsRef.current.map((level) => candleSeries.createPriceLine({
       price: level.price,
       title: level.label,
-      color: level.kind === "entry"
+      color: level.kind === "entry" || level.kind === "grid-entry"
         ? level.direction === "long" ? "#22c58b" : "#f06469"
         : level.direction === "long" ? "#f06469" : "#22c58b",
       lineWidth: 1,
-      lineStyle: level.kind === "entry" ? LineStyle.Solid : LineStyle.Dotted,
+      lineStyle: level.kind === "take-profit" ? LineStyle.Dotted : LineStyle.Solid,
       lineVisible: true,
       axisLabelVisible: true,
     }));
@@ -2340,7 +2374,7 @@ function TradingViewOrdersChart({
       ref={containerRef}
       className="tradingview-orders-chart"
       role="img"
-      aria-label={`${symbol} ${interval} chart with current position average entries and exchange-confirmed take-profit orders`}
+      aria-label={`${symbol} ${interval} chart with active grid entries or DCA position averages and exchange-confirmed take-profit orders`}
     />
   );
 }

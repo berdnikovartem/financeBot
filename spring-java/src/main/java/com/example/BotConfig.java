@@ -103,6 +103,10 @@ public class BotConfig{
     @Column(name = "active_take_profit_orders", columnDefinition = "jsonb")
     private List<Map<String, Object>> activeTakeProfitOrders = new ArrayList<>();
 
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "active_position_entries", columnDefinition = "jsonb")
+    private List<Map<String, Object>> activePositionEntries = new ArrayList<>();
+
     @Transient
     private boolean workerStateUpdate;
 
@@ -393,6 +397,15 @@ public class BotConfig{
     public void setActiveTakeProfitOrders(List<Map<String, Object>> activeTakeProfitOrders) {
         this.activeTakeProfitOrders = activeTakeProfitOrders == null
                 ? new ArrayList<>() : new ArrayList<>(activeTakeProfitOrders);
+    }
+
+    public List<Map<String, Object>> getActivePositionEntries() {
+        return activePositionEntries == null ? List.of() : activePositionEntries;
+    }
+
+    public void setActivePositionEntries(List<Map<String, Object>> activePositionEntries) {
+        this.activePositionEntries = activePositionEntries == null
+                ? new ArrayList<>() : new ArrayList<>(activePositionEntries);
     }
 
     public void markWorkerStateUpdate() {

@@ -9,8 +9,10 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @RestController
@@ -79,6 +81,8 @@ public class WorkerSessionsController {
                 request.positionsAvailable() == null || request.ordersAvailable() == null ||
                 (request.positionsAvailable() && !validPositionCounts(
                         request.longPositionCount(), request.shortPositionCount())) ||
+                (request.positionsAvailable() &&
+                        !validActivePositionEntries(request.activePositionEntries())) ||
                 (request.ordersAvailable() && (!validCount(request.pendingOrderCount()) ||
                         !validActiveTakeProfitOrders(request.activeTakeProfitOrders())))) {
             return ResponseEntity.badRequest().build();
@@ -98,6 +102,14 @@ public class WorkerSessionsController {
             config.setPositionSyncUpdatedAt(Instant.now());
             config.setLongPositionCount(request.longPositionCount());
             config.setShortPositionCount(request.shortPositionCount());
+            config.setActivePositionEntries(request.activePositionEntries() == null
+                    ? List.of()
+                    : request.activePositionEntries().stream()
+                            .map(entry -> Map.<String, Object>of(
+                                    "direction", entry.direction(),
+                                    "entrySequence", entry.entrySequence(),
+                                    "price", entry.price()))
+                            .toList());
         }
         config.setOrderSyncAvailable(request.ordersAvailable());
         if (request.ordersAvailable()) {
@@ -245,6 +257,23 @@ public class WorkerSessionsController {
                         order.price() != null && Double.isFinite(order.price()) && order.price() > 0.0));
     }
 
+    private static boolean validActivePositionEntries(List<ActivePositionEntry> entries) {
+        if (entries == null) return true;
+        if (entries.size() > 10000) return false;
+        Set<String> uniqueEntries = new HashSet<>();
+        for (ActivePositionEntry entry : entries) {
+            if (entry == null ||
+                    entry.direction() == null ||
+                    !List.of("LONG", "SHORT").contains(entry.direction()) ||
+                    entry.entrySequence() == null || entry.entrySequence() <= 0 ||
+                    entry.price() == null || !Double.isFinite(entry.price()) || entry.price() <= 0.0 ||
+                    !uniqueEntries.add(entry.direction() + ":" + entry.entrySequence())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private static boolean validEntryPrices(List<Double> entryPrices, int tradeCount,
                                             double lastEntryPrice, List<Integer> sequences,
                                             List<Integer> filledSequences) {
@@ -334,10 +363,14 @@ public class WorkerSessionsController {
     public record ActiveTakeProfitOrder(String orderId, String direction, Double price) {
     }
 
+    public record ActivePositionEntry(String direction, Integer entrySequence, Double price) {
+    }
+
     public record SyncHealthUpdate(String email, String symbol, Boolean positionsAvailable,
                                    Integer longPositionCount, Integer shortPositionCount,
                                    Boolean ordersAvailable, Integer pendingOrderCount,
-                                   List<ActiveTakeProfitOrder> activeTakeProfitOrders) {
+                                   List<ActiveTakeProfitOrder> activeTakeProfitOrders,
+                                   List<ActivePositionEntry> activePositionEntries) {
     }
 
     public record IndicatorStatus(String type, String label, String timeframe, Boolean evaluated,

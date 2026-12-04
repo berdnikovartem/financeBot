@@ -1,4 +1,5 @@
 #pragma once
+#include "ActivePositionEntry.h"
 #include "ActiveTakeProfitOrder.h"
 #include <string>
 #include <vector>
@@ -88,5 +89,6 @@ public:
                            bool positionsAvailable, int longPositionCount,
                            int shortPositionCount, bool ordersAvailable,
                            int pendingOrderCount,
-                           const std::vector<ActiveTakeProfitOrder>& activeTakeProfitOrders);
+                           const std::vector<ActiveTakeProfitOrder>& activeTakeProfitOrders,
+                           const std::vector<ActivePositionEntry>& activePositionEntries);
 };

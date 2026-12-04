@@ -243,8 +243,11 @@ class BotConfigControllerTests {
                 "worker-service", null, List.of(new SimpleGrantedAuthority("ROLE_WORKER")));
         var activeTakeProfitOrders = List.of(
                 new WorkerSessionsController.ActiveTakeProfitOrder("tp-order-1", "LONG", 71.25));
+        var activePositionEntries = List.of(
+                new WorkerSessionsController.ActivePositionEntry("LONG", 1, 70.5));
         var successfulSync = new WorkerSessionsController.SyncHealthUpdate(
-                user.getEmail(), "SOLUSDT", true, 1, 0, true, 2, activeTakeProfitOrders);
+                user.getEmail(), "SOLUSDT", true, 1, 0, true, 2,
+                activeTakeProfitOrders, activePositionEntries);
 
         var successResponse = controller.updateSyncHealth(successfulSync, authentication);
         var lastPositionSync = config.getPositionSyncUpdatedAt();
@@ -258,11 +261,15 @@ class BotConfigControllerTests {
                 "orderId", "tp-order-1",
                 "direction", "LONG",
                 "price", 71.25), config.getActiveTakeProfitOrders().get(0));
+        assertEquals(Map.of(
+                "direction", "LONG",
+                "entrySequence", 1,
+                "price", 70.5), config.getActivePositionEntries().get(0));
         assertNotNull(lastPositionSync);
         assertNotNull(lastOrderSync);
 
         var failedSync = new WorkerSessionsController.SyncHealthUpdate(
-                user.getEmail(), "SOLUSDT", false, null, null, false, null, null);
+                user.getEmail(), "SOLUSDT", false, null, null, false, null, null, null);
         var failureResponse = controller.updateSyncHealth(failedSync, authentication);
 
         assertEquals(204, failureResponse.getStatusCode().value());
@@ -277,9 +284,15 @@ class BotConfigControllerTests {
         var invalidOrderSync = new WorkerSessionsController.SyncHealthUpdate(
                 user.getEmail(), "SOLUSDT", true, 1, 0, true, 1,
                 List.of(new WorkerSessionsController.ActiveTakeProfitOrder(
-                        "invalid-order", "LONG", 0.0)));
+                        "invalid-order", "LONG", 0.0)), List.of());
         var invalidResponse = controller.updateSyncHealth(invalidOrderSync, authentication);
         assertEquals(400, invalidResponse.getStatusCode().value());
+
+        var invalidEntrySync = new WorkerSessionsController.SyncHealthUpdate(
+                user.getEmail(), "SOLUSDT", true, 1, 0, false, null, null,
+                List.of(new WorkerSessionsController.ActivePositionEntry("LONG", 0, 70.5)));
+        assertEquals(400, controller.updateSyncHealth(invalidEntrySync, authentication)
+                .getStatusCode().value());
         verify(configs, org.mockito.Mockito.times(2)).save(config);
     }
 

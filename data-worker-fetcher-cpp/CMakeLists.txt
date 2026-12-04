@@ -45,6 +45,16 @@ if(BUILD_TESTING)
     target_include_directories(trade_entry_state_tests PRIVATE src)
     add_test(NAME trade_entry_state_tests COMMAND trade_entry_state_tests)
 
+    add_executable(position_entry_fills_tests
+            tests/PositionEntryFillsTests.cpp
+    )
+    target_include_directories(position_entry_fills_tests PRIVATE src)
+    target_link_libraries(position_entry_fills_tests
+            PRIVATE
+            nlohmann_json::nlohmann_json
+    )
+    add_test(NAME position_entry_fills_tests COMMAND position_entry_fills_tests)
+
     add_executable(pending_take_profit_orders_tests
             tests/PendingTakeProfitOrdersTests.cpp
     )

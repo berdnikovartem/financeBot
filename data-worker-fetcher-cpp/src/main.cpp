@@ -110,11 +110,12 @@ void persistSyncHealth(ConfigFetcher& configFetcher, const std::string& email,
                        const std::string& symbol, bool positionsAvailable,
                        int longPositionCount, int shortPositionCount,
                        bool ordersAvailable, int pendingOrderCount,
-                       const std::vector<ActiveTakeProfitOrder>& activeTakeProfitOrders) {
+                       const std::vector<ActiveTakeProfitOrder>& activeTakeProfitOrders,
+                       const std::vector<ActivePositionEntry>& activePositionEntries = {}) {
     if (!configFetcher.persistSyncHealth(email, symbol, positionsAvailable,
                                          longPositionCount, shortPositionCount,
                                          ordersAvailable, pendingOrderCount,
-                                         activeTakeProfitOrders)) {
+                                         activeTakeProfitOrders, activePositionEntries)) {
         std::cerr << " [WORKER STATE] Could not sync exchange health for "
                   << symbol << "." << std::endl;
     }
@@ -449,6 +450,49 @@ int main() {
                               << bot.symbol << "." << std::endl;
                 }
 
+                std::vector<ActivePositionEntry> active_position_entries;
+                if (bot.take_profit_scope == "TRADE" && trade_tp_sync_available) {
+                    bool all_grid_entry_fills_verified = true;
+                    for (const auto& open_position : open_positions) {
+                        const std::string position_key = strategy_key + ":" + open_position.side;
+                        const auto position = positions.find(position_key);
+                        if (position == positions.end() || position->second.entry_sequences.empty() ||
+                            position->second.entry_sequences.size() != position->second.entry_prices.size()) {
+                            all_grid_entry_fills_verified = false;
+                            std::cerr << " [GRID ENTRY SYNC] Tracked entry sequences are unavailable for "
+                                      << bot.symbol << " " << open_position.side
+                                      << "; chart will use the aggregate position average."
+                                      << std::endl;
+                            continue;
+                        }
+
+                        std::vector<PositionEntryFill> entry_fills;
+                        if (!exchange.getPositionEntryFills(bot.symbol, open_position, entry_fills)) {
+                            all_grid_entry_fills_verified = false;
+                            continue;
+                        }
+                        std::vector<ActivePositionEntry> side_entries;
+                        if (!position_entry_fills::mapActiveEntries(
+                                    open_position.side,
+                                    position->second.entry_sequences,
+                                    position->second.tp_filled_entry_sequences,
+                                    entry_fills, side_entries)) {
+                            std::cerr << " [GRID ENTRY SYNC] Could not match exchange fills to tracked "
+                                      << open_position.side << " entries for " << bot.symbol
+                                      << " (tracked sequences: "
+                                      << position->second.entry_sequences.size()
+                                      << ", exchange entry orders: " << entry_fills.size()
+                                      << "); chart will use the aggregate position average."
+                                      << std::endl;
+                            all_grid_entry_fills_verified = false;
+                            continue;
+                        }
+                        active_position_entries.insert(active_position_entries.end(),
+                                                       side_entries.begin(), side_entries.end());
+                    }
+                    if (!all_grid_entry_fills_verified) active_position_entries.clear();
+                }
+
                 const int long_position_count = static_cast<int>(std::count_if(
                         open_positions.begin(), open_positions.end(),
                         [](const BitunixPosition& position) { return position.side == "LONG"; }));
@@ -464,7 +508,7 @@ int main() {
                     persistSyncHealth(config_fetcher, session.email, bot.symbol, true,
                                       long_position_count, short_position_count,
                                       orders_available, pending_order_count,
-                                      active_take_profit_orders);
+                                      active_take_profit_orders, active_position_entries);
                     continue;
                 }
 
@@ -478,7 +522,7 @@ int main() {
                     persistSyncHealth(config_fetcher, session.email, bot.symbol, true,
                                       long_position_count, short_position_count,
                                       orders_available, pending_order_count,
-                                      active_take_profit_orders);
+                                      active_take_profit_orders, active_position_entries);
                     std::cerr << " [ERROR] Invalid take-profit setting for " << bot.symbol
                               << "; expected 0 < percentage < 100 and scope CYCLE or TRADE."
                               << std::endl;
@@ -516,7 +560,8 @@ int main() {
                 }
                 persistSyncHealth(config_fetcher, session.email, bot.symbol, true,
                                   long_position_count, short_position_count, order_sync_available,
-                                  pending_order_count, active_take_profit_orders);
+                                  pending_order_count, active_take_profit_orders,
+                                  active_position_entries);
 
                 bool is_oversold = !bot.rsi_indicators.empty();
                 bool is_overbought = !bot.rsi_indicators.empty();
