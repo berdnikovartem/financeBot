@@ -482,6 +482,7 @@ bool BitunixExchange::getFilledTradeTakeProfitSequences(
         }
     }
 
+    bool statusChecksComplete = true;
     for (const int sequence : entrySequences) {
         if (sequence <= 0 || checkedSequences.find(sequence) != checkedSequences.end()) continue;
         const std::string clientId = tradeTakeProfitClientId(
@@ -495,11 +496,13 @@ bool BitunixExchange::getFilledTradeTakeProfitSequences(
                                   {{"clientId", clientId}}, json::object(), detailResponse)) {
             std::cerr << "[Bitunix] Could not verify trade TP status for " << symbol
                       << " entry sequence " << sequence << "." << std::endl;
+            statusChecksComplete = false;
             continue;
         }
         if (!detailResponse.contains("data") || !detailResponse["data"].is_object()) {
             std::cerr << "[Bitunix] Trade TP detail response is invalid for " << symbol
                       << " entry sequence " << sequence << "." << std::endl;
+            statusChecksComplete = false;
             continue;
         }
 
@@ -508,6 +511,7 @@ bool BitunixExchange::getFilledTradeTakeProfitSequences(
         if (!returnedClientId.empty() && returnedClientId != clientId) {
             std::cerr << "[Bitunix] Trade TP detail returned a different client ID for "
                       << symbol << " entry sequence " << sequence << "." << std::endl;
+            statusChecksComplete = false;
             continue;
         }
         std::string status = jsonStringField(order, "status");
@@ -523,9 +527,10 @@ bool BitunixExchange::getFilledTradeTakeProfitSequences(
         } else if (status.empty()) {
             std::cerr << "[Bitunix] Trade TP detail has no status for " << symbol
                       << " entry sequence " << sequence << "." << std::endl;
+            statusChecksComplete = false;
         }
     }
-    return true;
+    return statusChecksComplete;
 }
 
 bool BitunixExchange::getPendingPositions(const std::string& symbol,

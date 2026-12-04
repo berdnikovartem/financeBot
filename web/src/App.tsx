@@ -783,7 +783,10 @@ function ExecutionBoard({
                     <span className="strategy-market-icon">{bot.symbol.slice(0, 1)}</span>
                     <div>
                       <strong>{bot.symbol}</strong>
-                      <small>{bot.parameters?.trading_side ?? "BOTH"} · {bot.active ? "RUNNING" : "PAUSED"}</small>
+                      <small>
+                        {bot.parameters?.take_profit_scope === "TRADE" ? "DCA" : "GRID"} ·{" "}
+                        {bot.parameters?.trading_side ?? "BOTH"} · {bot.active ? "RUNNING" : "PAUSED"}
+                      </small>
                     </div>
                   </div>
                   <button type="button" className="text-button" onClick={() => onOpenBot(bot)}>
@@ -2514,7 +2517,7 @@ function BotEditor({
           />
         </label>
         <label className="field">
-          Apply take profit to
+          Strategy mode
           <select
             value={draft.parameters.take_profit_scope}
             onChange={(event) =>
@@ -2525,11 +2528,11 @@ function BotEditor({
             }
             disabled={saving}
           >
-            <option value="CYCLE">Whole cycle (average entry)</option>
-            <option value="TRADE">Each separate trade</option>
+            <option value="CYCLE">Grid bot · TP on full position</option>
+            <option value="TRADE">DCA · TP per grid entry</option>
           </select>
           <small className="take-profit-help">
-            Take-profit exits use limit orders, which may not fill immediately.
+            Grid bot manages one TP for the full position; DCA places a separate TP for each entry.
           </small>
         </label>
         <label className="field">

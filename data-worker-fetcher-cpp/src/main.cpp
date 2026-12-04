@@ -352,6 +352,7 @@ int main() {
                 bool has_long_position = false;
                 bool has_short_position = false;
                 bool cycle_state_changed = false;
+                bool trade_tp_sync_available = true;
                 for (const auto& open_position : open_positions) {
                     const std::string position_key = strategy_key + ":" + open_position.side;
                     auto& position = positions[position_key];
@@ -399,6 +400,8 @@ int main() {
                                         position.entry_prices, position.entry_sequences,
                                         position.tp_filled_entry_sequences);
                             }
+                        } else {
+                            trade_tp_sync_available = false;
                         }
                     }
                     if (open_position.side == "LONG") has_long_position = true;
@@ -449,7 +452,8 @@ int main() {
                 if (!bot.active) {
                     int pending_order_count = 0;
                     const bool orders_available =
-                            exchange.getPendingOrderCount(bot.symbol, pending_order_count);
+                            exchange.getPendingOrderCount(bot.symbol, pending_order_count) &&
+                            trade_tp_sync_available;
                     persistSyncHealth(config_fetcher, session.email, bot.symbol, true,
                                       long_position_count, short_position_count,
                                       orders_available, pending_order_count);
@@ -461,7 +465,8 @@ int main() {
                     (bot.take_profit_scope != "CYCLE" && bot.take_profit_scope != "TRADE")) {
                     int pending_order_count = 0;
                     const bool orders_available =
-                            exchange.getPendingOrderCount(bot.symbol, pending_order_count);
+                            exchange.getPendingOrderCount(bot.symbol, pending_order_count) &&
+                            trade_tp_sync_available;
                     persistSyncHealth(config_fetcher, session.email, bot.symbol, true,
                                       long_position_count, short_position_count,
                                       orders_available, pending_order_count);
@@ -471,26 +476,31 @@ int main() {
                     continue;
                 }
                 int pending_order_count = 0;
-                if (!exchange.reconcileCycleTakeProfits(
-                            bot.symbol, open_positions, bot.take_profit_pct,
-                            bot.take_profit_scope == "CYCLE", &pending_order_count)) {
-                    persistSyncHealth(config_fetcher, session.email, bot.symbol, true,
-                                      long_position_count, short_position_count, false, 0);
-                    std::cerr << " [TP SYNC] Could not reconcile limit take-profits for "
-                              << bot.symbol << "; deferring new signals until the next poll."
-                              << std::endl;
-                    continue;
+                bool order_sync_available = false;
+                bool defer_entries_for_tp_sync = false;
+                if (bot.take_profit_scope == "CYCLE") {
+                    order_sync_available = exchange.reconcileCycleTakeProfits(
+                            bot.symbol, open_positions, bot.take_profit_pct, true,
+                            &pending_order_count) && trade_tp_sync_available;
+                    defer_entries_for_tp_sync = !order_sync_available;
+                    if (!order_sync_available) {
+                        std::cerr << " [TP SYNC] Could not reconcile cycle take-profits for "
+                                  << bot.symbol << "; refreshing indicators but deferring new entries."
+                                  << std::endl;
+                    }
+                } else {
+                    order_sync_available =
+                            exchange.getPendingOrderCount(bot.symbol, pending_order_count) &&
+                            trade_tp_sync_available;
+                    if (!order_sync_available) {
+                        std::cerr << " [DCA ORDER SYNC] Could not read pending orders for "
+                                  << bot.symbol << "; per-entry TP management remains separate from "
+                                  << "cycle TP reconciliation." << std::endl;
+                    }
                 }
                 persistSyncHealth(config_fetcher, session.email, bot.symbol, true,
-                                  long_position_count, short_position_count, true,
+                                  long_position_count, short_position_count, order_sync_available,
                                   pending_order_count);
-                if (bot.trading_side != "BOTH" && bot.trading_side != "LONG" &&
-                    bot.trading_side != "SHORT") {
-                    std::cerr << " [ERROR] Invalid trading_side for " << bot.symbol
-                              << "; signals disabled until the strategy side is corrected."
-                              << std::endl;
-                    continue;
-                }
 
                 bool is_oversold = !bot.rsi_indicators.empty();
                 bool is_overbought = !bot.rsi_indicators.empty();
@@ -605,6 +615,14 @@ int main() {
                               << bot.symbol << "." << std::endl;
                 }
 
+                if (bot.trading_side != "BOTH" && bot.trading_side != "LONG" &&
+                    bot.trading_side != "SHORT") {
+                    std::cerr << " [ERROR] Invalid trading_side for " << bot.symbol
+                              << "; indicators refreshed, but signals are disabled until corrected."
+                              << std::endl;
+                    continue;
+                }
+
                 const bool long_conditions_passed = signal_rsi >= 0.0 && all_rsi_valid &&
                         (bot.trading_side == "LONG" || bot.trading_side == "BOTH") &&
                         is_oversold && all_volume_surges && all_bullish_hammers;
@@ -642,6 +660,11 @@ int main() {
                           << ", bearish_hammer=" << bearish_hammer_status
                           << ", hammer_candle=" << hammer_candle_status
                           << std::endl;
+                if (defer_entries_for_tp_sync) {
+                    std::cout << "       -> New entry deferred because cycle take-profit orders are not synced."
+                              << std::endl;
+                    continue;
+                }
                 if (long_signal) {
                     std::cout << " [SIGNAL - BUY] " << bot.symbol << " All configured indicators are bullish." << std::endl;
                     executeOrderAndNotify(exchange, session.email, bot, "BUY",
