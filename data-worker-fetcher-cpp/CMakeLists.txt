@@ -38,4 +38,10 @@ if(BUILD_TESTING)
             CURL::libcurl
     )
     add_test(NAME market_analyzer_tests COMMAND market_analyzer_tests)
+
+    add_executable(trade_entry_state_tests
+            tests/TradeEntryStateTests.cpp
+    )
+    target_include_directories(trade_entry_state_tests PRIVATE src)
+    add_test(NAME trade_entry_state_tests COMMAND trade_entry_state_tests)
 endif()

@@ -5,19 +5,34 @@
 #include <cmath>
 #include <iostream>
 #include <chrono>
+#include <cctype>
 #include <iomanip>
 #include <curl/curl.h>
 #include <map>
+#include <mutex>
 #include <openssl/hmac.h>
 #include <openssl/rand.h>
 #include <openssl/sha.h>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 #include <nlohmann/json.hpp>
 
 using json = nlohmann::json;
 
 namespace {
+void waitForOrderDetailRateLimit() {
+    using Clock = std::chrono::steady_clock;
+    static std::mutex mutex;
+    static Clock::time_point lastRequest{};
+    std::lock_guard<std::mutex> lock(mutex);
+    const auto earliestNextRequest = lastRequest + std::chrono::milliseconds(200);
+    if (lastRequest.time_since_epoch().count() != 0 && Clock::now() < earliestNextRequest) {
+        std::this_thread::sleep_until(earliestNextRequest);
+    }
+    lastRequest = Clock::now();
+}
+
 std::string hexEncode(const unsigned char* bytes, std::size_t length) {
     std::ostringstream result;
     result << std::hex << std::setfill('0');
@@ -31,6 +46,12 @@ std::string sha256Hex(const std::string& value) {
     unsigned char digest[SHA256_DIGEST_LENGTH];
     SHA256(reinterpret_cast<const unsigned char*>(value.data()), value.size(), digest);
     return hexEncode(digest, sizeof(digest));
+}
+
+std::string tradeTakeProfitClientId(const std::string& symbol,
+                                    const std::string& positionId, int entrySequence) {
+    return "fbtr" + sha256Hex(symbol + ":" + positionId + ":" +
+                              std::to_string(entrySequence)).substr(0, 20);
 }
 
 std::string createNonce() {
@@ -394,8 +415,8 @@ bool BitunixExchange::placeTradeTakeProfitLimit(const std::string& symbol,
     const std::string closeSide = position.side == "LONG" ? "SELL" : "BUY";
     const std::string limitPrice = decimalString(
             quantizeTakeProfit(targetPrice, quotePrecision, position.side), quotePrecision);
-    const std::string clientId = "fbtr" +
-            sha256Hex(symbol + ":" + position.position_id + ":" + std::to_string(entrySequence)).substr(0, 20);
+    const std::string clientId = tradeTakeProfitClientId(
+            symbol, position.position_id, entrySequence);
     const json requestBody = {
         {"symbol", symbol},
         {"qty", decimalString(normalizedQuantity, basePrecision)},
@@ -425,6 +446,85 @@ bool BitunixExchange::placeTradeTakeProfitLimit(const std::string& symbol,
     std::cout << "[Bitunix] Placed standalone trade TP LIMIT for " << symbol << " "
               << position.side << " qty " << requestBody["qty"] << " at " << limitPrice
               << " (clientId " << clientId << ")" << std::endl;
+    return true;
+}
+
+bool BitunixExchange::getFilledTradeTakeProfitSequences(
+        const std::string& symbol, const BitunixPosition& position,
+        const std::vector<int>& entrySequences, std::unordered_set<int>& checkedSequences,
+        std::vector<int>& filledSequences) {
+    if (apiKey.empty() || apiSecret.empty() || position.position_id.empty() ||
+        (position.side != "LONG" && position.side != "SHORT")) {
+        std::cerr << "[Bitunix] Refusing trade TP status check with invalid position data for "
+                  << symbol << std::endl;
+        return false;
+    }
+
+    json pendingResponse;
+    if (!signedBitunixRequest(apiKey, apiSecret, "GET",
+                              baseUrl + "/api/v1/futures/trade/get_pending_orders",
+                              {{"symbol", symbol}}, json::object(), pendingResponse)) {
+        return false;
+    }
+    if (!pendingResponse.contains("data") || !pendingResponse["data"].is_object() ||
+        !pendingResponse["data"].contains("orderList") ||
+        !pendingResponse["data"]["orderList"].is_array()) {
+        std::cerr << "[Bitunix] Pending orders response is missing its orderList for "
+                  << symbol << " during trade TP status check." << std::endl;
+        return false;
+    }
+
+    std::unordered_set<std::string> pendingClientIds;
+    for (const auto& order : pendingResponse["data"]["orderList"]) {
+        if (order.is_object()) {
+            const std::string clientId = jsonStringField(order, "clientId");
+            if (!clientId.empty()) pendingClientIds.insert(clientId);
+        }
+    }
+
+    for (const int sequence : entrySequences) {
+        if (sequence <= 0 || checkedSequences.find(sequence) != checkedSequences.end()) continue;
+        const std::string clientId = tradeTakeProfitClientId(
+                symbol, position.position_id, sequence);
+        if (pendingClientIds.find(clientId) != pendingClientIds.end()) continue;
+
+        json detailResponse;
+        waitForOrderDetailRateLimit();
+        if (!signedBitunixRequest(apiKey, apiSecret, "GET",
+                                  baseUrl + "/api/v1/futures/trade/get_order_detail",
+                                  {{"clientId", clientId}}, json::object(), detailResponse)) {
+            std::cerr << "[Bitunix] Could not verify trade TP status for " << symbol
+                      << " entry sequence " << sequence << "." << std::endl;
+            continue;
+        }
+        if (!detailResponse.contains("data") || !detailResponse["data"].is_object()) {
+            std::cerr << "[Bitunix] Trade TP detail response is invalid for " << symbol
+                      << " entry sequence " << sequence << "." << std::endl;
+            continue;
+        }
+
+        const auto& order = detailResponse["data"];
+        const std::string returnedClientId = jsonStringField(order, "clientId");
+        if (!returnedClientId.empty() && returnedClientId != clientId) {
+            std::cerr << "[Bitunix] Trade TP detail returned a different client ID for "
+                      << symbol << " entry sequence " << sequence << "." << std::endl;
+            continue;
+        }
+        std::string status = jsonStringField(order, "status");
+        if (status.empty()) status = jsonStringField(order, "orderStatus");
+        std::transform(status.begin(), status.end(), status.begin(),
+                       [](unsigned char character) { return static_cast<char>(std::toupper(character)); });
+        if (status == "FILLED") {
+            filledSequences.push_back(sequence);
+            checkedSequences.insert(sequence);
+        } else if (status == "CANCELED" || status == "CANCELLED" ||
+                   status == "REJECTED" || status == "EXPIRED") {
+            checkedSequences.insert(sequence);
+        } else if (status.empty()) {
+            std::cerr << "[Bitunix] Trade TP detail has no status for " << symbol
+                      << " entry sequence " << sequence << "." << std::endl;
+        }
+    }
     return true;
 }
 

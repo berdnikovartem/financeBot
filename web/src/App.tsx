@@ -1497,16 +1497,26 @@ function getGridPriceLevels(bot: BotConfig): ChartPriceLevel[] {
 
   for (const direction of ["long", "short"] as const) {
     const isLong = direction === "long";
-    const entries = (isLong ? bot.long_entry_prices : bot.short_entry_prices)
-      ?.filter((price) => Number.isFinite(price) && price > 0) ?? [];
+    const savedEntries = isLong ? bot.long_entry_prices : bot.short_entry_prices;
+    const savedSequences = isLong ? bot.long_entry_sequences : bot.short_entry_sequences;
+    const filledSequences = new Set(isLong
+      ? bot.long_tp_filled_entry_sequences ?? []
+      : bot.short_tp_filled_entry_sequences ?? []);
+    const entries = (savedEntries ?? [])
+      .map((price, index) => ({ price, sequence: savedSequences?.[index] ?? index + 1 }))
+      .filter(({ price, sequence }) => Number.isFinite(price) && price > 0 &&
+        !(sequence > 0 && filledSequences.has(sequence)));
     const lastPrice = isLong ? bot.lastLongEntryPrice : bot.lastShortEntryPrice;
     const knownEntries = entries.length
       ? entries
-      : lastPrice && lastPrice > 0 ? [lastPrice] : [];
-    knownEntries.forEach((price, index) => {
+      : lastPrice && lastPrice > 0 &&
+          !filledSequences.has(isLong ? bot.longTradeCount ?? 0 : bot.shortTradeCount ?? 0)
+        ? [{ price: lastPrice, sequence: isLong ? bot.longTradeCount ?? 0 : bot.shortTradeCount ?? 0 }]
+        : [];
+    knownEntries.forEach(({ price, sequence }, index) => {
       levels.push({
         price,
-        label: `${isLong ? "L" : "S"}${index + 1} entry`,
+        label: `${isLong ? "L" : "S"}${sequence > 0 ? sequence : index + 1} entry`,
         direction,
         kind: "entry",
       });
@@ -1515,7 +1525,7 @@ function getGridPriceLevels(bot: BotConfig): ChartPriceLevel[] {
     const stepFraction = (bot.price_step_percentage ?? 0) / 100;
     const lastEntry = lastPrice && Number.isFinite(lastPrice) && lastPrice > 0
       ? lastPrice
-      : knownEntries.at(-1);
+      : knownEntries.at(-1)?.price;
     if (knownEntries.length && Number.isFinite(stepFraction) && stepFraction > 0 && stepFraction < 1 &&
         lastEntry && lastEntry > 0) {
       levels.push({
@@ -1529,10 +1539,10 @@ function getGridPriceLevels(bot: BotConfig): ChartPriceLevel[] {
     if (!hasValidTakeProfit) continue;
 
     if (bot.parameters?.take_profit_scope === "TRADE") {
-      knownEntries.forEach((price, index) => {
+      knownEntries.forEach(({ price, sequence }, index) => {
         levels.push({
           price: price * (isLong ? 1 + takeProfitFraction : 1 - takeProfitFraction),
-          label: `${isLong ? "L" : "S"}${index + 1} TP`,
+          label: `${isLong ? "L" : "S"}${sequence > 0 ? sequence : index + 1} TP`,
           direction,
           kind: "take-profit",
         });
@@ -1541,7 +1551,7 @@ function getGridPriceLevels(bot: BotConfig): ChartPriceLevel[] {
       const savedAverage = isLong ? bot.lastLongPrice : bot.lastShortPrice;
       const averageEntry = savedAverage && Number.isFinite(savedAverage) && savedAverage > 0
         ? savedAverage
-        : knownEntries.reduce((total, price) => total + price, 0) / knownEntries.length;
+        : knownEntries.reduce((total, entry) => total + entry.price, 0) / knownEntries.length;
       if (!knownEntries.length || !Number.isFinite(averageEntry) || averageEntry <= 0) continue;
       levels.push({
         price: averageEntry * (isLong ? 1 + takeProfitFraction : 1 - takeProfitFraction),
@@ -1695,7 +1705,12 @@ function MarketChart({ symbol, bot }: { symbol: string; bot: BotConfig | null })
     ? (bot.long_entry_prices?.length || (bot.lastLongEntryPrice ? 1 : 0)) +
       (bot.short_entry_prices?.length || (bot.lastShortEntryPrice ? 1 : 0))
     : 0;
+  const visibleEntryCount = gridLevels.filter((level) => level.kind === "entry").length;
   const takeProfitLevelCount = gridLevels.filter((level) => level.kind === "take-profit").length;
+  const filledEntryCount = bot
+    ? new Set(bot.long_tp_filled_entry_sequences ?? []).size +
+      new Set(bot.short_tp_filled_entry_sequences ?? []).size
+    : 0;
   const expectedEntryCount = bot
     ? (bot.longTradeCount ?? 0) + (bot.shortTradeCount ?? 0)
     : 0;
@@ -1983,18 +1998,18 @@ function MarketChart({ symbol, bot }: { symbol: string; bot: BotConfig | null })
                 rangeId={rangeId}
                 priceLevels={showGridLevels ? gridLevels : []}
               />
-              {bot && !gridLevels.length && (
+              {bot && !gridLevels.length && filledEntryCount === 0 && (
                 <p className="market-chart-levels-note" role="status">
                   No recorded open entries are available to plot for this strategy.
                 </p>
               )}
               {showGridLevels && bot && expectedEntryCount > 0 && (
                 <p className="market-chart-levels-note" role="status">
-                  {knownEntryCount >= expectedEntryCount
-                    ? takeProfitLevelCount
-                      ? `Showing all ${expectedEntryCount} current entries and ${takeProfitLevelCount} take-profit levels.`
-                      : `Showing all ${expectedEntryCount} current entries; take-profit lines are not available until the live average entry price is synced.`
-                    : `Showing ${knownEntryCount} of ${expectedEntryCount} known entries. Older entry prices are not available yet.`}
+                  {visibleEntryCount} open entries · {takeProfitLevelCount} take-profit levels
+                  {filledEntryCount > 0 ? ` · ${filledEntryCount} TP-filled entries hidden` : ""}
+                  {expectedEntryCount > knownEntryCount
+                    ? ` · ${expectedEntryCount - knownEntryCount} older entry prices unavailable`
+                    : ""}
                 </p>
               )}
               <div className="market-chart-range-bar" aria-label="Chart date range">
@@ -2166,14 +2181,15 @@ function TradingViewOrdersChart({
     priceLinesRef.current.forEach((line) => candleSeries.removePriceLine(line));
     priceLinesRef.current = priceLevelsRef.current.map((level) => candleSeries.createPriceLine({
       price: level.price,
-      color: level.direction === "long" ? "#22c58b" : "#f06469",
+      color: level.kind === "take-profit"
+        ? level.direction === "long" ? "#f06469" : "#22c58b"
+        : level.direction === "long" ? "#22c58b" : "#f06469",
       lineWidth: 1,
       lineStyle: level.kind === "take-profit"
         ? LineStyle.Dotted
         : level.kind === "step-trigger" ? LineStyle.LargeDashed : LineStyle.Dashed,
       lineVisible: true,
-      axisLabelVisible: true,
-      title: level.label,
+      axisLabelVisible: false,
     }));
   }, [levelsKey]);
 

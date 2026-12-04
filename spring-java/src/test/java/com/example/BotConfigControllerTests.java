@@ -163,17 +163,48 @@ class BotConfigControllerTests {
         var authentication = new UsernamePasswordAuthenticationToken(
                 "worker-service", null, List.of(new SimpleGrantedAuthority("ROLE_WORKER")));
         var request = new WorkerSessionsController.CycleStateUpdate(
-                user.getEmail(), "SOLUSDT", 67.5, 3, 0.0, 0, 68.5, 0.0,
-                List.of(70.0, 68.5, 67.5), List.of());
+                user.getEmail(), "SOLUSDT", 68.5, 3, 0.0, 0, 68.5, 0.0,
+                List.of(70.0, 68.5, 67.5), List.of(),
+                List.of(1, 2, 3), List.of(), List.of(3), List.of());
 
         var response = controller.updateCycleState(request, authentication);
 
         assertEquals(204, response.getStatusCode().value());
-        assertEquals(67.5, config.getLastLongEntryPrice(), 0.00001);
+        assertEquals(68.5, config.getLastLongEntryPrice(), 0.00001);
         assertEquals(68.5, config.getLastLongPrice(), 0.00001);
         assertEquals(3, config.getLongTradeCount());
         assertEquals(0.0, config.getLastShortEntryPrice(), 0.00001);
         assertEquals(0, config.getShortTradeCount());
+        assertEquals(List.of(1, 2, 3), config.getLongEntrySequences());
+        assertEquals(List.of(3), config.getLongTpFilledEntrySequences());
+        verify(configs).save(config);
+    }
+
+    @Test
+    void workerCanClearLastEntryWhenEveryTradeTakeProfitIsFilled() {
+        BotConfigRepository configs = mock(BotConfigRepository.class);
+        AppUserRepository users = mock(AppUserRepository.class);
+        EncryptionService encryption = mock(EncryptionService.class);
+        AppUser user = new AppUser("user@example.com", "password-hash");
+        BotConfig config = new BotConfig();
+        config.setSymbol("SOLUSDT");
+        when(users.findByEmail(user.getEmail())).thenReturn(Optional.of(user));
+        when(configs.findByUserAndSymbol(user, "SOLUSDT")).thenReturn(Optional.of(config));
+        when(configs.save(config)).thenReturn(config);
+
+        WorkerSessionsController controller = new WorkerSessionsController(users, configs, encryption);
+        var authentication = new UsernamePasswordAuthenticationToken(
+                "worker-service", null, List.of(new SimpleGrantedAuthority("ROLE_WORKER")));
+        var request = new WorkerSessionsController.CycleStateUpdate(
+                user.getEmail(), "SOLUSDT", 0.0, 2, 0.0, 0, 68.5, 0.0,
+                List.of(70.0, 68.5), List.of(),
+                List.of(1, 2), List.of(), List.of(1, 2), List.of());
+
+        var response = controller.updateCycleState(request, authentication);
+
+        assertEquals(204, response.getStatusCode().value());
+        assertEquals(0.0, config.getLastLongEntryPrice(), 0.00001);
+        assertEquals(List.of(1, 2), config.getLongTpFilledEntrySequences());
         verify(configs).save(config);
     }
 
@@ -187,7 +218,7 @@ class BotConfigControllerTests {
                 "worker-service", null, List.of(new SimpleGrantedAuthority("ROLE_WORKER")));
         var request = new WorkerSessionsController.CycleStateUpdate(
                 "user@example.com", "SOLUSDT", 0.0, 1, 0.0, 0, 0.0, 0.0,
-                List.of(), List.of());
+                List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
 
         var response = controller.updateCycleState(request, authentication);
 
@@ -234,7 +265,27 @@ class BotConfigControllerTests {
                 "worker-service", null, List.of(new SimpleGrantedAuthority("ROLE_WORKER")));
         var request = new WorkerSessionsController.CycleStateUpdate(
                 "user@example.com", "SOLUSDT", 67.5, 2, 0.0, 0,
-                68.5, 0.0, List.of(70.0), List.of());
+                68.5, 0.0, List.of(70.0), List.of(),
+                List.of(1), List.of(), List.of(), List.of());
+
+        var response = controller.updateCycleState(request, authentication);
+
+        assertEquals(400, response.getStatusCode().value());
+        verify(configs, org.mockito.Mockito.never()).save(org.mockito.ArgumentMatchers.any(BotConfig.class));
+    }
+
+    @Test
+    void workerRejectsFilledSequenceWithoutMatchingEntry() {
+        BotConfigRepository configs = mock(BotConfigRepository.class);
+        AppUserRepository users = mock(AppUserRepository.class);
+        EncryptionService encryption = mock(EncryptionService.class);
+        WorkerSessionsController controller = new WorkerSessionsController(users, configs, encryption);
+        var authentication = new UsernamePasswordAuthenticationToken(
+                "worker-service", null, List.of(new SimpleGrantedAuthority("ROLE_WORKER")));
+        var request = new WorkerSessionsController.CycleStateUpdate(
+                "user@example.com", "SOLUSDT", 67.5, 1, 0.0, 0,
+                68.5, 0.0, List.of(67.5), List.of(),
+                List.of(1), List.of(), List.of(2), List.of());
 
         var response = controller.updateCycleState(request, authentication);
 

@@ -18,6 +18,10 @@ public class BotConfigResponse {
     private int short_trade_count;
     private List<Double> long_entry_prices;
     private List<Double> short_entry_prices;
+    private List<Integer> long_entry_sequences;
+    private List<Integer> short_entry_sequences;
+    private List<Integer> long_tp_filled_entry_sequences;
+    private List<Integer> short_tp_filled_entry_sequences;
     private ParametersDto parameters;
 
     public BotConfigResponse(String symbol, boolean active, double price_step_percentage,
@@ -26,6 +30,9 @@ public class BotConfigResponse {
                              int long_trade_count, int short_trade_count,
                              Double long_average_entry_price, Double short_average_entry_price,
                              List<Double> long_entry_prices, List<Double> short_entry_prices,
+                             List<Integer> long_entry_sequences, List<Integer> short_entry_sequences,
+                             List<Integer> long_tp_filled_entry_sequences,
+                             List<Integer> short_tp_filled_entry_sequences,
                              ParametersDto parameters) {
         this.symbol = symbol;
         this.active = active;
@@ -40,6 +47,12 @@ public class BotConfigResponse {
         this.short_average_entry_price = short_average_entry_price == null ? 0.0 : short_average_entry_price;
         this.long_entry_prices = long_entry_prices == null ? List.of() : long_entry_prices;
         this.short_entry_prices = short_entry_prices == null ? List.of() : short_entry_prices;
+        this.long_entry_sequences = long_entry_sequences == null ? List.of() : long_entry_sequences;
+        this.short_entry_sequences = short_entry_sequences == null ? List.of() : short_entry_sequences;
+        this.long_tp_filled_entry_sequences = long_tp_filled_entry_sequences == null
+                ? List.of() : long_tp_filled_entry_sequences;
+        this.short_tp_filled_entry_sequences = short_tp_filled_entry_sequences == null
+                ? List.of() : short_tp_filled_entry_sequences;
         this.parameters = parameters;
     }
 
@@ -64,6 +77,14 @@ public class BotConfigResponse {
     public List<Double> getLongEntryPrices() { return long_entry_prices; }
     @JsonProperty("short_entry_prices")
     public List<Double> getShortEntryPrices() { return short_entry_prices; }
+    @JsonProperty("long_entry_sequences")
+    public List<Integer> getLongEntrySequences() { return long_entry_sequences; }
+    @JsonProperty("short_entry_sequences")
+    public List<Integer> getShortEntrySequences() { return short_entry_sequences; }
+    @JsonProperty("long_tp_filled_entry_sequences")
+    public List<Integer> getLongTpFilledEntrySequences() { return long_tp_filled_entry_sequences; }
+    @JsonProperty("short_tp_filled_entry_sequences")
+    public List<Integer> getShortTpFilledEntrySequences() { return short_tp_filled_entry_sequences; }
     public ParametersDto getParameters() { return parameters; }
 
     public static class ParametersDto {

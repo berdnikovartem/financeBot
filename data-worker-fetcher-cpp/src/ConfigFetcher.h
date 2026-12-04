@@ -46,6 +46,10 @@ struct BotParams { //basic values
     int short_trade_count = 0;
     std::vector<double> long_entry_prices;
     std::vector<double> short_entry_prices;
+    std::vector<int> long_entry_sequences;
+    std::vector<int> short_entry_sequences;
+    std::vector<int> long_tp_filled_entry_sequences;
+    std::vector<int> short_tp_filled_entry_sequences;
 };
 
 struct WorkerSession {
@@ -72,7 +76,11 @@ public:
                            double shortLastEntryPrice, int shortTradeCount,
                            double longAverageEntryPrice, double shortAverageEntryPrice,
                            const std::vector<double>& longEntryPrices,
-                           const std::vector<double>& shortEntryPrices);
+                           const std::vector<double>& shortEntryPrices,
+                           const std::vector<int>& longEntrySequences,
+                           const std::vector<int>& shortEntrySequences,
+                           const std::vector<int>& longTpFilledEntrySequences,
+                           const std::vector<int>& shortTpFilledEntrySequences);
     bool persistIndicatorState(const std::string& email, const std::string& symbol,
                                const std::vector<IndicatorStatus>& statuses);
 };

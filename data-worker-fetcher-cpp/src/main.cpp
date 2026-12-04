@@ -16,6 +16,7 @@
 #include "ConfigFetcher.h"
 #include "MarketAnalyzer.h"
 #include "Bitunix.h"
+#include "TradeEntryState.h"
 
 size_t TelegramWriteCallback(void* contents, size_t size, size_t nmemb, void* userp) {
     ((std::string*)userp)->append((char*)contents, size * nmemb);
@@ -75,6 +76,9 @@ struct PositionState {
     double last_entry_price = 0.0;
     int entry_count = 0;
     std::vector<double> entry_prices;
+    std::vector<int> entry_sequences;
+    std::vector<int> tp_filled_entry_sequences;
+    std::unordered_set<int> checked_tp_sequences;
 };
 
 struct HammerCandleGate {
@@ -96,7 +100,26 @@ bool persistCycleState(ConfigFetcher& configFetcher, const std::string& email,
                                            longState.last_entry_price, longState.entry_count,
                                            shortState.last_entry_price, shortState.entry_count,
                                            longState.average_entry_price, shortState.average_entry_price,
-                                           longState.entry_prices, shortState.entry_prices);
+                                           longState.entry_prices, shortState.entry_prices,
+                                           longState.entry_sequences, shortState.entry_sequences,
+                                           longState.tp_filled_entry_sequences,
+                                           shortState.tp_filled_entry_sequences);
+}
+
+void restoreEntrySequences(PositionState& state, const std::vector<int>& savedSequences) {
+    state.entry_sequences = savedSequences;
+    if (state.entry_sequences.size() != state.entry_prices.size()) {
+        state.entry_sequences.assign(state.entry_prices.size(), 0);
+        if (state.entry_count == static_cast<int>(state.entry_prices.size())) {
+            for (std::size_t index = 0; index < state.entry_sequences.size(); ++index) {
+                state.entry_sequences[index] = static_cast<int>(index + 1);
+            }
+        }
+    }
+    state.checked_tp_sequences.insert(state.tp_filled_entry_sequences.begin(),
+                                      state.tp_filled_entry_sequences.end());
+    state.last_entry_price = latestUnfilledEntryPrice(
+            state.entry_prices, state.entry_sequences, state.tp_filled_entry_sequences);
 }
 
 bool executeOrderAndNotify(BitunixExchange& exchange, const std::string& session_email,
@@ -179,6 +202,10 @@ bool executeOrderAndNotify(BitunixExchange& exchange, const std::string& session
         position.last_entry_price = close_price;
         ++position.entry_count;
         position.entry_prices.push_back(close_price);
+        if (position.entry_sequences.size() + 1 != position.entry_prices.size()) {
+            position.entry_sequences.assign(position.entry_prices.size() - 1, 0);
+        }
+        position.entry_sequences.push_back(position.entry_count);
         if (!persistCycleState(configFetcher, session_email, bot.symbol, positions)) {
             std::cerr << " [WORKER STATE] Trade opened but cycle progress was not persisted for "
                       << bot.symbol << "." << std::endl;
@@ -264,22 +291,30 @@ int main() {
                 const std::string short_key = strategy_key + ":SHORT";
                 if (restored_position_keys.insert(long_key).second) {
                     auto& state = positions[long_key];
-                    if (bot.last_long_entry_price > 0.0 && bot.long_trade_count > 0) {
+                    if (bot.long_trade_count > 0) {
                         state.last_entry_price = bot.last_long_entry_price;
                         state.entry_count = bot.long_trade_count;
                         state.average_entry_price = bot.long_average_entry_price;
                         state.entry_prices = bot.long_entry_prices;
-                        if (state.entry_prices.empty()) state.entry_prices.push_back(bot.last_long_entry_price);
+                        if (state.entry_prices.empty() && bot.last_long_entry_price > 0.0) {
+                            state.entry_prices.push_back(bot.last_long_entry_price);
+                        }
+                        state.tp_filled_entry_sequences = bot.long_tp_filled_entry_sequences;
+                        restoreEntrySequences(state, bot.long_entry_sequences);
                     }
                 }
                 if (restored_position_keys.insert(short_key).second) {
                     auto& state = positions[short_key];
-                    if (bot.last_short_entry_price > 0.0 && bot.short_trade_count > 0) {
+                    if (bot.short_trade_count > 0) {
                         state.last_entry_price = bot.last_short_entry_price;
                         state.entry_count = bot.short_trade_count;
                         state.average_entry_price = bot.short_average_entry_price;
                         state.entry_prices = bot.short_entry_prices;
-                        if (state.entry_prices.empty()) state.entry_prices.push_back(bot.last_short_entry_price);
+                        if (state.entry_prices.empty() && bot.last_short_entry_price > 0.0) {
+                            state.entry_prices.push_back(bot.last_short_entry_price);
+                        }
+                        state.tp_filled_entry_sequences = bot.short_tp_filled_entry_sequences;
+                        restoreEntrySequences(state, bot.short_entry_sequences);
                     }
                 }
                 std::cout << "\n[SCAN] Evaluating " << bot.symbol
@@ -308,13 +343,46 @@ int main() {
                         position.average_entry_price = open_position.average_open_price;
                         cycle_state_changed = true;
                     }
-                    if (position.last_entry_price <= 0.0) {
+                    if (position.last_entry_price <= 0.0 &&
+                        (position.entry_count <= 0 || position.entry_prices.empty())) {
                         position.last_entry_price = open_position.average_open_price;
                         if (position.entry_count <= 0) position.entry_count = 1;
                         if (position.entry_prices.empty()) {
                             position.entry_prices.push_back(open_position.average_open_price);
+                            position.entry_sequences.push_back(0);
                         }
                         cycle_state_changed = true;
+                    }
+                    if (bot.take_profit_scope == "TRADE" &&
+                        std::any_of(position.entry_sequences.begin(), position.entry_sequences.end(),
+                                    [&position](int sequence) {
+                                        return sequence > 0 &&
+                                                position.checked_tp_sequences.find(sequence) ==
+                                                        position.checked_tp_sequences.end();
+                                    })) {
+                        std::vector<int> filledSequences;
+                        if (exchange.getFilledTradeTakeProfitSequences(
+                                    bot.symbol, open_position, position.entry_sequences,
+                                    position.checked_tp_sequences, filledSequences)) {
+                            bool tpFillRecorded = false;
+                            for (const int sequence : filledSequences) {
+                                if (std::find(position.tp_filled_entry_sequences.begin(),
+                                              position.tp_filled_entry_sequences.end(), sequence) ==
+                                    position.tp_filled_entry_sequences.end()) {
+                                    position.tp_filled_entry_sequences.push_back(sequence);
+                                    cycle_state_changed = true;
+                                    tpFillRecorded = true;
+                                    std::cout << " [TP FILLED] Confirmed exchange fill for "
+                                              << bot.symbol << " " << open_position.side
+                                              << " entry sequence " << sequence << "." << std::endl;
+                                }
+                            }
+                            if (tpFillRecorded) {
+                                position.last_entry_price = latestUnfilledEntryPrice(
+                                        position.entry_prices, position.entry_sequences,
+                                        position.tp_filled_entry_sequences);
+                            }
+                        }
                     }
                     if (open_position.side == "LONG") has_long_position = true;
                     if (open_position.side == "SHORT") has_short_position = true;
@@ -335,6 +403,18 @@ int main() {
                                       << bot.symbol << "; resetting that trade cycle." << std::endl;
                         }
                     }
+                }
+                const auto longState = positions.find(long_key);
+                const auto shortState = positions.find(short_key);
+                if (longState != positions.end() &&
+                    (longState->second.tp_filled_entry_sequences != bot.long_tp_filled_entry_sequences ||
+                     std::abs(longState->second.last_entry_price - bot.last_long_entry_price) > 1e-8)) {
+                    cycle_state_changed = true;
+                }
+                if (shortState != positions.end() &&
+                    (shortState->second.tp_filled_entry_sequences != bot.short_tp_filled_entry_sequences ||
+                     std::abs(shortState->second.last_entry_price - bot.last_short_entry_price) > 1e-8)) {
+                    cycle_state_changed = true;
                 }
                 if (cycle_state_changed &&
                     !persistCycleState(config_fetcher, session.email, bot.symbol, positions)) {

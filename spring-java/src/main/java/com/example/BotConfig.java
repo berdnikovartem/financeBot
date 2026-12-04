@@ -56,6 +56,22 @@ public class BotConfig{
     private List<Double> shortEntryPrices = new ArrayList<>();
 
     @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "long_entry_sequences", columnDefinition = "jsonb")
+    private List<Integer> longEntrySequences = new ArrayList<>();
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "short_entry_sequences", columnDefinition = "jsonb")
+    private List<Integer> shortEntrySequences = new ArrayList<>();
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "long_tp_filled_entry_sequences", columnDefinition = "jsonb")
+    private List<Integer> longTpFilledEntrySequences = new ArrayList<>();
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "short_tp_filled_entry_sequences", columnDefinition = "jsonb")
+    private List<Integer> shortTpFilledEntrySequences = new ArrayList<>();
+
+    @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "indicator_statuses", columnDefinition = "jsonb")
     private List<Map<String, Object>> indicatorStatuses = new ArrayList<>();
 
@@ -238,6 +254,42 @@ public class BotConfig{
 
     public void setShortEntryPrices(List<Double> shortEntryPrices) {
         this.shortEntryPrices = shortEntryPrices == null ? new ArrayList<>() : new ArrayList<>(shortEntryPrices);
+    }
+
+    @JsonProperty("long_entry_sequences")
+    public List<Integer> getLongEntrySequences() {
+        return longEntrySequences == null ? List.of() : longEntrySequences;
+    }
+
+    public void setLongEntrySequences(List<Integer> longEntrySequences) {
+        this.longEntrySequences = longEntrySequences == null ? new ArrayList<>() : new ArrayList<>(longEntrySequences);
+    }
+
+    @JsonProperty("short_entry_sequences")
+    public List<Integer> getShortEntrySequences() {
+        return shortEntrySequences == null ? List.of() : shortEntrySequences;
+    }
+
+    public void setShortEntrySequences(List<Integer> shortEntrySequences) {
+        this.shortEntrySequences = shortEntrySequences == null ? new ArrayList<>() : new ArrayList<>(shortEntrySequences);
+    }
+
+    @JsonProperty("long_tp_filled_entry_sequences")
+    public List<Integer> getLongTpFilledEntrySequences() {
+        return longTpFilledEntrySequences == null ? List.of() : longTpFilledEntrySequences;
+    }
+
+    public void setLongTpFilledEntrySequences(List<Integer> sequences) {
+        longTpFilledEntrySequences = sequences == null ? new ArrayList<>() : new ArrayList<>(sequences);
+    }
+
+    @JsonProperty("short_tp_filled_entry_sequences")
+    public List<Integer> getShortTpFilledEntrySequences() {
+        return shortTpFilledEntrySequences == null ? List.of() : shortTpFilledEntrySequences;
+    }
+
+    public void setShortTpFilledEntrySequences(List<Integer> sequences) {
+        shortTpFilledEntrySequences = sequences == null ? new ArrayList<>() : new ArrayList<>(sequences);
     }
 
     public List<Map<String, Object>> getIndicatorStatuses() {

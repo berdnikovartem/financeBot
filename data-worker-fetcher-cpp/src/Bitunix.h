@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 struct BitunixPosition {
@@ -29,6 +30,11 @@ public:
                     const std::string& tradeSide, double quantity);
     bool placeTradeTakeProfitLimit(const std::string& symbol, const BitunixPosition& position,
                                    double quantity, double targetPrice, int entrySequence);
+    bool getFilledTradeTakeProfitSequences(const std::string& symbol,
+                                           const BitunixPosition& position,
+                                           const std::vector<int>& entrySequences,
+                                           std::unordered_set<int>& checkedSequences,
+                                           std::vector<int>& filledSequences);
     bool getPendingPositions(const std::string& symbol, std::vector<BitunixPosition>& positions);
     bool reconcileCycleTakeProfits(const std::string& symbol,
                                    const std::vector<BitunixPosition>& positions,

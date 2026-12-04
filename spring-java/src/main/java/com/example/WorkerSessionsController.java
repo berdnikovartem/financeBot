@@ -50,6 +50,10 @@ public class WorkerSessionsController {
                                         config.getLastShortPrice(),
                                         config.getLongEntryPrices(),
                                         config.getShortEntryPrices(),
+                                        config.getLongEntrySequences(),
+                                        config.getShortEntrySequences(),
+                                        config.getLongTpFilledEntrySequences(),
+                                        config.getShortTpFilledEntrySequences(),
                                         new BotConfigResponse.ParametersDto(
                                                 config.getRsiPeriod(), config.getRsiOverbought(),
                                                 config.getRsiOversold(), config.getTimeframe(),
@@ -73,9 +77,19 @@ public class WorkerSessionsController {
                 !validAverageEntryPrice(request.longAverageEntryPrice(), request.longTradeCount()) ||
                 !validAverageEntryPrice(request.shortAverageEntryPrice(), request.shortTradeCount()) ||
                 !validEntryPrices(request.longEntryPrices(), request.longTradeCount(),
-                        request.longLastEntryPrice()) ||
+                        request.longLastEntryPrice(), request.longEntrySequences(),
+                        request.longTpFilledEntrySequences()) ||
                 !validEntryPrices(request.shortEntryPrices(), request.shortTradeCount(),
-                        request.shortLastEntryPrice())) {
+                        request.shortLastEntryPrice(), request.shortEntrySequences(),
+                        request.shortTpFilledEntrySequences()) ||
+                !validEntrySequences(request.longEntrySequences(), request.longEntryPrices(),
+                        request.longTradeCount()) ||
+                !validEntrySequences(request.shortEntrySequences(), request.shortEntryPrices(),
+                        request.shortTradeCount()) ||
+                !validFilledSequences(request.longTpFilledEntrySequences(),
+                        request.longEntrySequences()) ||
+                !validFilledSequences(request.shortTpFilledEntrySequences(),
+                        request.shortEntrySequences())) {
             return ResponseEntity.badRequest().build();
         }
 
@@ -96,6 +110,18 @@ public class WorkerSessionsController {
         config.setLastShortPrice(request.shortAverageEntryPrice());
         config.setLongEntryPrices(request.longEntryPrices());
         config.setShortEntryPrices(request.shortEntryPrices());
+        if (request.longEntrySequences() != null) {
+            config.setLongEntrySequences(request.longEntrySequences());
+        }
+        if (request.shortEntrySequences() != null) {
+            config.setShortEntrySequences(request.shortEntrySequences());
+        }
+        if (request.longTpFilledEntrySequences() != null) {
+            config.setLongTpFilledEntrySequences(request.longTpFilledEntrySequences());
+        }
+        if (request.shortTpFilledEntrySequences() != null) {
+            config.setShortTpFilledEntrySequences(request.shortTpFilledEntrySequences());
+        }
         config.markWorkerStateUpdate();
         configs.save(config);
         return ResponseEntity.noContent().build();
@@ -144,7 +170,8 @@ public class WorkerSessionsController {
     }
 
     private static boolean validEntryPrices(List<Double> entryPrices, int tradeCount,
-                                            double lastEntryPrice) {
+                                            double lastEntryPrice, List<Integer> sequences,
+                                            List<Integer> filledSequences) {
         if (entryPrices == null || entryPrices.size() > tradeCount || entryPrices.size() > 10000) {
             return false;
         }
@@ -152,8 +179,51 @@ public class WorkerSessionsController {
             return false;
         }
         if (entryPrices.isEmpty()) return true;
-        double latestRecordedPrice = entryPrices.get(entryPrices.size() - 1);
-        return Math.abs(latestRecordedPrice - lastEntryPrice) <= Math.max(1e-8, lastEntryPrice * 1e-8);
+        if (sequences == null) {
+            double latestRecordedPrice = entryPrices.get(entryPrices.size() - 1);
+            return lastEntryPrice > 0.0 &&
+                    Math.abs(latestRecordedPrice - lastEntryPrice) <=
+                            Math.max(1e-8, lastEntryPrice * 1e-8);
+        }
+        if (sequences.size() != entryPrices.size()) return false;
+
+        boolean hasUnfilledEntry = false;
+        boolean lastPriceMatchesUnfilledEntry = false;
+        for (int index = 0; index < entryPrices.size(); index++) {
+            Integer sequence = sequences.get(index);
+            if (sequence == null) return false;
+            boolean filled = sequence > 0 && filledSequences != null &&
+                    filledSequences.contains(sequence);
+            if (!filled) {
+                hasUnfilledEntry = true;
+                lastPriceMatchesUnfilledEntry |= lastEntryPrice > 0.0 &&
+                        Math.abs(entryPrices.get(index) - lastEntryPrice) <=
+                                Math.max(1e-8, lastEntryPrice * 1e-8);
+            }
+        }
+        return hasUnfilledEntry
+                ? lastPriceMatchesUnfilledEntry
+                : lastEntryPrice == 0.0;
+    }
+
+    private static boolean validEntrySequences(List<Integer> sequences, List<Double> entryPrices,
+                                               int tradeCount) {
+        if (sequences == null) return true;
+        if (entryPrices == null || sequences.size() != entryPrices.size() || sequences.size() > 10000) {
+            return false;
+        }
+        return sequences.stream().allMatch(sequence -> sequence != null &&
+                sequence >= 0 && sequence <= tradeCount) &&
+                sequences.stream().filter(sequence -> sequence != 0).distinct().count() ==
+                        sequences.stream().filter(sequence -> sequence != 0).count();
+    }
+
+    private static boolean validFilledSequences(List<Integer> filledSequences, List<Integer> sequences) {
+        if (filledSequences == null) return true;
+        if (sequences == null || filledSequences.size() > 10000) return false;
+        return filledSequences.stream().allMatch(sequence -> sequence != null && sequence > 0) &&
+                filledSequences.stream().distinct().count() == filledSequences.size() &&
+                sequences.containsAll(filledSequences);
     }
 
     private static boolean validSideState(Double lastEntryPrice, Integer tradeCount) {
@@ -161,7 +231,7 @@ public class WorkerSessionsController {
                 lastEntryPrice < 0.0 || tradeCount < 0) {
             return false;
         }
-        return tradeCount == 0 ? lastEntryPrice == 0.0 : lastEntryPrice > 0.0;
+        return tradeCount == 0 ? lastEntryPrice == 0.0 : true;
     }
 
     private static boolean validAverageEntryPrice(Double averageEntryPrice, Integer tradeCount) {
@@ -176,7 +246,10 @@ public class WorkerSessionsController {
                                    Double longLastEntryPrice, Integer longTradeCount,
                                    Double shortLastEntryPrice, Integer shortTradeCount,
                                    Double longAverageEntryPrice, Double shortAverageEntryPrice,
-                                   List<Double> longEntryPrices, List<Double> shortEntryPrices) {
+                                   List<Double> longEntryPrices, List<Double> shortEntryPrices,
+                                   List<Integer> longEntrySequences, List<Integer> shortEntrySequences,
+                                   List<Integer> longTpFilledEntrySequences,
+                                   List<Integer> shortTpFilledEntrySequences) {
     }
 
     public record IndicatorStateUpdate(String email, String symbol, List<IndicatorStatus> indicators) {

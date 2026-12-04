@@ -40,6 +40,10 @@ export type BotConfig = {
   shortTradeCount?: number
   long_entry_prices?: number[]
   short_entry_prices?: number[]
+  long_entry_sequences?: number[]
+  short_entry_sequences?: number[]
+  long_tp_filled_entry_sequences?: number[]
+  short_tp_filled_entry_sequences?: number[]
   indicatorStatuses?: IndicatorStatus[]
   indicatorStatusUpdatedAt?: string | null
   last_long_price: number

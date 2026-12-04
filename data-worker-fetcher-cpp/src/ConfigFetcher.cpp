@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
+#include <unordered_set>
 
 using json = nlohmann::json;
 
@@ -251,6 +252,12 @@ bool ConfigFetcher::fetchWorkerSessions(std::vector<WorkerSession>& sessions_out
                 config.short_trade_count = item.value("short_trade_count", 0);
                 config.long_entry_prices = item.value("long_entry_prices", std::vector<double>{});
                 config.short_entry_prices = item.value("short_entry_prices", std::vector<double>{});
+                config.long_entry_sequences = item.value("long_entry_sequences", std::vector<int>{});
+                config.short_entry_sequences = item.value("short_entry_sequences", std::vector<int>{});
+                config.long_tp_filled_entry_sequences =
+                        item.value("long_tp_filled_entry_sequences", std::vector<int>{});
+                config.short_tp_filled_entry_sequences =
+                        item.value("short_tp_filled_entry_sequences", std::vector<int>{});
                 if (item.contains("parameters") && item["parameters"].is_object()) {
                     const auto& params = item["parameters"];
                     parseIndicatorConfig(params, config);
@@ -275,28 +282,79 @@ bool ConfigFetcher::persistCycleState(const std::string& email, const std::strin
                                       double shortLastEntryPrice, int shortTradeCount,
                                       double longAverageEntryPrice, double shortAverageEntryPrice,
                                       const std::vector<double>& longEntryPrices,
-                                      const std::vector<double>& shortEntryPrices) {
-    const auto validEntryPrices = [](const std::vector<double>& prices, int count, double lastPrice) {
+                                      const std::vector<double>& shortEntryPrices,
+                                      const std::vector<int>& longEntrySequences,
+                                      const std::vector<int>& shortEntrySequences,
+                                      const std::vector<int>& longTpFilledEntrySequences,
+                                      const std::vector<int>& shortTpFilledEntrySequences) {
+    const auto validEntryPrices = [](const std::vector<double>& prices, int count) {
         if (prices.size() > static_cast<std::size_t>(count) || prices.size() > 10000) return false;
         for (const double price : prices) {
             if (!std::isfinite(price) || price <= 0.0) return false;
         }
-        return prices.empty() ||
-               std::abs(prices.back() - lastPrice) <= 1e-8 ||
-               std::abs(prices.back() - lastPrice) <= std::abs(lastPrice) * 1e-8;
+        return true;
     };
     if (email.empty() || symbol.empty() || !std::isfinite(longLastEntryPrice) ||
         !std::isfinite(shortLastEntryPrice) || longLastEntryPrice < 0.0 ||
         shortLastEntryPrice < 0.0 || !std::isfinite(longAverageEntryPrice) ||
         !std::isfinite(shortAverageEntryPrice) || longAverageEntryPrice < 0.0 ||
         shortAverageEntryPrice < 0.0 || longTradeCount < 0 || shortTradeCount < 0 ||
-        ((longTradeCount == 0) != (longLastEntryPrice == 0.0)) ||
-        ((shortTradeCount == 0) != (shortLastEntryPrice == 0.0)) ||
+        (longTradeCount == 0 && longLastEntryPrice != 0.0) ||
+        (shortTradeCount == 0 && shortLastEntryPrice != 0.0) ||
         ((longTradeCount == 0) != (longAverageEntryPrice == 0.0)) ||
         ((shortTradeCount == 0) != (shortAverageEntryPrice == 0.0)) ||
-        !validEntryPrices(longEntryPrices, longTradeCount, longLastEntryPrice) ||
-        !validEntryPrices(shortEntryPrices, shortTradeCount, shortLastEntryPrice)) {
+        !validEntryPrices(longEntryPrices, longTradeCount) ||
+        !validEntryPrices(shortEntryPrices, shortTradeCount) ||
+        longEntrySequences.size() != longEntryPrices.size() ||
+        shortEntrySequences.size() != shortEntryPrices.size()) {
         std::cerr << "[WORKER STATE] Refusing invalid cycle state for " << symbol << std::endl;
+        return false;
+    }
+    const auto validSequences = [](const std::vector<int>& sequences, int count) {
+        std::unordered_set<int> unique;
+        for (const int sequence : sequences) {
+            if (sequence < 0 || sequence > count ||
+                (sequence > 0 && !unique.insert(sequence).second)) return false;
+        }
+        return true;
+    };
+    const auto validFilledSequences = [](const std::vector<int>& filled,
+                                         const std::vector<int>& sequences) {
+        std::unordered_set<int> available(sequences.begin(), sequences.end());
+        std::unordered_set<int> unique;
+        for (const int sequence : filled) {
+            if (sequence <= 0 || available.find(sequence) == available.end() ||
+                !unique.insert(sequence).second) return false;
+        }
+        return true;
+    };
+    const auto validLastEntryPrice = [](double lastPrice, const std::vector<double>& prices,
+                                        const std::vector<int>& sequences,
+                                        const std::vector<int>& filled) {
+        if (prices.empty()) return true;
+        std::unordered_set<int> filledSet(filled.begin(), filled.end());
+        bool hasUnfilledEntry = false;
+        for (std::size_t index = 0; index < prices.size(); ++index) {
+            const int sequence = sequences[index];
+            const bool isFilled = sequence > 0 && filledSet.find(sequence) != filledSet.end();
+            if (isFilled) continue;
+            hasUnfilledEntry = true;
+            if (lastPrice > 0.0 &&
+                std::abs(prices[index] - lastPrice) <= std::max(1e-8, lastPrice * 1e-8)) {
+                return true;
+            }
+        }
+        return !hasUnfilledEntry && lastPrice == 0.0;
+    };
+    if (!validSequences(longEntrySequences, longTradeCount) ||
+        !validSequences(shortEntrySequences, shortTradeCount) ||
+        !validFilledSequences(longTpFilledEntrySequences, longEntrySequences) ||
+        !validFilledSequences(shortTpFilledEntrySequences, shortEntrySequences) ||
+        !validLastEntryPrice(longLastEntryPrice, longEntryPrices, longEntrySequences,
+                             longTpFilledEntrySequences) ||
+        !validLastEntryPrice(shortLastEntryPrice, shortEntryPrices, shortEntrySequences,
+                             shortTpFilledEntrySequences)) {
+        std::cerr << "[WORKER STATE] Refusing invalid trade TP state for " << symbol << std::endl;
         return false;
     }
 
@@ -318,7 +376,11 @@ bool ConfigFetcher::persistCycleState(const std::string& email, const std::strin
         {"shortTradeCount", shortTradeCount},
         {"shortAverageEntryPrice", shortAverageEntryPrice},
         {"longEntryPrices", longEntryPrices},
-        {"shortEntryPrices", shortEntryPrices}
+        {"shortEntryPrices", shortEntryPrices},
+        {"longEntrySequences", longEntrySequences},
+        {"shortEntrySequences", shortEntrySequences},
+        {"longTpFilledEntrySequences", longTpFilledEntrySequences},
+        {"shortTpFilledEntrySequences", shortTpFilledEntrySequences}
     };
     const std::string requestBody = body.dump();
     curl_slist* headers = addWorkerHeaders(nullptr);
