@@ -1609,8 +1609,78 @@ type ChartPriceLevel = {
   price: number;
   label: string;
   direction: "long" | "short";
-  kind: "take-profit";
+  kind: "entry" | "take-profit";
 };
+
+function getActiveEntryLevels(bot: BotConfig): ChartPriceLevel[] {
+  const positionsAreFresh =
+    getDataFreshness(bot.positionSyncAvailable, bot.positionSyncUpdatedAt).state === "fresh";
+  if (!positionsAreFresh) return [];
+
+  const getSideLevels = (
+    side: "LONG" | "SHORT",
+    positionCount: number,
+    entryPrices: number[] | undefined,
+    entrySequences: number[] | undefined,
+    filledSequences: number[] | undefined,
+    lastEntryPrice: number | undefined,
+  ): ChartPriceLevel[] => {
+    if (positionCount <= 0) return [];
+    const direction = side === "LONG" ? "long" : "short";
+    const prices = entryPrices ?? [];
+    const sequences = entrySequences ?? [];
+
+    if (prices.length > 0 && sequences.length === prices.length &&
+        sequences.every((sequence) => Number.isInteger(sequence) && sequence > 0)) {
+      const filled = new Set(filledSequences ?? []);
+      const seen = new Set<number>();
+      return prices.flatMap((price, index) => {
+        const sequence = sequences[index];
+        if (!Number.isFinite(price) || price <= 0 || filled.has(sequence) || seen.has(sequence)) {
+          return [];
+        }
+        seen.add(sequence);
+        return [{
+          id: `${direction}-entry-${sequence}`,
+          price,
+          label: `${side === "LONG" ? "Long" : "Short"} entry #${sequence}`,
+          direction,
+          kind: "entry" as const,
+        }];
+      });
+    }
+
+    if (lastEntryPrice === undefined || !Number.isFinite(lastEntryPrice) || lastEntryPrice <= 0) {
+      return [];
+    }
+    return [{
+      id: `${direction}-entry-last`,
+      price: lastEntryPrice,
+      label: `${side === "LONG" ? "Long" : "Short"} entry`,
+      direction,
+      kind: "entry",
+    }];
+  };
+
+  return [
+    ...getSideLevels(
+      "LONG",
+      bot.longPositionCount ?? 0,
+      bot.long_entry_prices,
+      bot.long_entry_sequences,
+      bot.long_tp_filled_entry_sequences,
+      bot.lastLongEntryPrice,
+    ),
+    ...getSideLevels(
+      "SHORT",
+      bot.shortPositionCount ?? 0,
+      bot.short_entry_prices,
+      bot.short_entry_sequences,
+      bot.short_tp_filled_entry_sequences,
+      bot.lastShortEntryPrice,
+    ),
+  ];
+}
 
 function getActiveTakeProfitLevels(bot: BotConfig): ChartPriceLevel[] {
   const positionsAreFresh =
@@ -1758,7 +1828,7 @@ function MarketChart({ symbol, bot }: { symbol: string; bot: BotConfig | null })
   const [refreshKey, setRefreshKey] = useState(0);
   const [expanded, setExpanded] = useState(true);
   const [chartSource, setChartSource] = useState<"tradingviewOrders" | "advanced">("tradingviewOrders");
-  const [showActiveTakeProfits, setShowActiveTakeProfits] = useState(true);
+  const [showActiveLevels, setShowActiveLevels] = useState(true);
   const loadedHistoryKey = useRef("");
   const normalizedSymbol = symbol.trim().toUpperCase();
   const validSymbol = /^[A-Z0-9]{2,30}$/.test(normalizedSymbol);
@@ -1778,7 +1848,9 @@ function MarketChart({ symbol, bot }: { symbol: string; bot: BotConfig | null })
     () => candles.slice(-visibleCandleCount),
     [candles, visibleCandleCount],
   );
+  const activeEntryLevels = bot ? getActiveEntryLevels(bot) : [];
   const activeTakeProfitLevels = bot ? getActiveTakeProfitLevels(bot) : [];
+  const activeChartLevels = [...activeEntryLevels, ...activeTakeProfitLevels];
   const positionFreshness = bot
     ? getDataFreshness(bot.positionSyncAvailable, bot.positionSyncUpdatedAt)
     : { state: "unknown" as const, label: "No strategy selected" };
@@ -2018,28 +2090,30 @@ function MarketChart({ symbol, bot }: { symbol: string; bot: BotConfig | null })
           {expanded && chartSource !== "advanced" && (
             <button
               type="button"
-              className={`market-chart-toggle grid-level-toggle${showActiveTakeProfits && activeTakeProfitLevels.length ? " selected" : ""}`}
-              aria-pressed={Boolean(showActiveTakeProfits && activeTakeProfitLevels.length)}
-              disabled={!activeTakeProfitLevels.length}
-              onClick={() => setShowActiveTakeProfits((visible) => !visible)}
+              className={`market-chart-toggle grid-level-toggle${showActiveLevels && activeChartLevels.length ? " selected" : ""}`}
+              aria-pressed={Boolean(showActiveLevels && activeChartLevels.length)}
+              disabled={!activeChartLevels.length}
+              onClick={() => setShowActiveLevels((visible) => !visible)}
             >
-              {!activeTakeProfitLevels.length
+              {!activeChartLevels.length
                 ? positionFreshness.state !== "fresh"
                   ? positionFreshness.state === "unavailable"
                     ? "Position sync unavailable"
                     : positionFreshness.state === "stale"
                       ? "Positions stale"
                       : "Waiting for position sync"
-                  : orderFreshness.state === "unavailable"
-                    ? "Order sync unavailable"
-                    : orderFreshness.state === "stale"
-                      ? "Orders stale"
-                      : orderFreshness.state === "unknown"
-                        ? "Waiting for order sync"
-                        : "No orders yet"
-                : showActiveTakeProfits ? "Hide TP orders" : "Show TP orders"}
+                  : hasOpenPositions
+                    ? "Entry data unavailable"
+                    : orderFreshness.state === "unavailable"
+                      ? "Order sync unavailable"
+                      : orderFreshness.state === "stale"
+                        ? "Orders stale"
+                        : orderFreshness.state === "unknown"
+                          ? "Waiting for order sync"
+                          : "No orders yet"
+                : showActiveLevels ? "Hide grid levels" : "Show grid levels"}
               <span aria-hidden="true">
-                {activeTakeProfitLevels.length ? showActiveTakeProfits ? "−" : "+" : "·"}
+                {activeChartLevels.length ? showActiveLevels ? "−" : "+" : "·"}
               </span>
             </button>
           )}
@@ -2086,22 +2160,29 @@ function MarketChart({ symbol, bot }: { symbol: string; bot: BotConfig | null })
                 symbol={normalizedSymbol}
                 interval={interval}
                 rangeId={rangeId}
-                priceLevels={showActiveTakeProfits ? activeTakeProfitLevels : []}
+                priceLevels={showActiveLevels ? activeChartLevels : []}
               />
-              {bot && showActiveTakeProfits && !activeTakeProfitLevels.length && (
+              {bot && showActiveLevels && !activeChartLevels.length && (
                 <p className="market-chart-levels-note" role="status">
                   {positionFreshness.state !== "fresh"
-                    ? "Orders hidden until exchange position data is current."
+                    ? "Grid entries and take-profit orders hidden until exchange position data is current."
                     : orderFreshness.state !== "fresh"
-                      ? "Orders hidden until exchange order data is current."
+                      ? hasOpenPositions
+                        ? `Take-profit levels hidden until exchange order data is current. ${orderFreshness.label}.`
+                        : `Orders hidden until exchange order data is current. ${orderFreshness.label}.`
                       : hasOpenPositions
-                        ? "No active bot take-profit orders yet."
+                        ? "An open position is synced, but no current entry prices are available."
                         : "No open exchange positions; executed entries are hidden."}
                 </p>
               )}
-              {showActiveTakeProfits && activeTakeProfitLevels.length > 0 && (
+              {showActiveLevels && activeChartLevels.length > 0 && (
                 <p className="market-chart-levels-note" role="status">
-                  {activeTakeProfitLevels.length} active exchange take-profit orders · executed entries hidden
+                  {activeEntryLevels.length} active grid entries
+                  {" · "}
+                  {orderFreshness.state === "fresh"
+                    ? `${activeTakeProfitLevels.length} active exchange TP orders`
+                    : `TP orders ${orderFreshness.label.toLowerCase()}`}
+                  {" · completed entries hidden"}
                 </p>
               )}
               <div className="market-chart-range-bar" aria-label="Chart date range">
@@ -2275,13 +2356,14 @@ function TradingViewOrdersChart({
     priceLinesRef.current.forEach((line) => candleSeries.removePriceLine(line));
     priceLinesRef.current = priceLevelsRef.current.map((level) => candleSeries.createPriceLine({
       price: level.price,
-      color: level.kind === "take-profit"
-        ? level.direction === "long" ? "#f06469" : "#22c58b"
-        : level.direction === "long" ? "#22c58b" : "#f06469",
+      title: level.label,
+      color: level.kind === "entry"
+        ? level.direction === "long" ? "#22c58b" : "#f06469"
+        : level.direction === "long" ? "#f06469" : "#22c58b",
       lineWidth: 1,
-      lineStyle: LineStyle.Dotted,
+      lineStyle: level.kind === "entry" ? LineStyle.Solid : LineStyle.Dotted,
       lineVisible: true,
-      axisLabelVisible: false,
+      axisLabelVisible: true,
     }));
   }, [levelsKey]);
 
@@ -2290,7 +2372,7 @@ function TradingViewOrdersChart({
       ref={containerRef}
       className="tradingview-orders-chart"
       role="img"
-      aria-label={`${symbol} ${interval} chart with exchange-confirmed take-profit orders`}
+      aria-label={`${symbol} ${interval} chart with active grid entries and exchange-confirmed take-profit orders`}
     />
   );
 }
