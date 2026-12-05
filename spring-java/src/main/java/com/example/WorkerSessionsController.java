@@ -232,7 +232,8 @@ public class WorkerSessionsController {
     }
 
     static boolean shouldMonitorStrategy(BotConfig config) {
-        return config.getLongTradeCount() > 0 || config.getShortTradeCount() > 0 ||
+        return config.isActive() ||
+                config.getLongTradeCount() > 0 || config.getShortTradeCount() > 0 ||
                 (config.getLastLongEntryPrice() != null && config.getLastLongEntryPrice() > 0.0) ||
                 (config.getLastShortEntryPrice() != null && config.getLastShortEntryPrice() > 0.0) ||
                 !config.getLongEntryPrices().isEmpty() || !config.getShortEntryPrices().isEmpty() ||

@@ -209,6 +209,14 @@ class BotConfigControllerTests {
     }
 
     @Test
+    void activeStrategyWithoutPersistedCycleStateIsMonitored() {
+        BotConfig config = new BotConfig();
+        config.setActive(true);
+
+        assertEquals(true, WorkerSessionsController.shouldMonitorStrategy(config));
+    }
+
+    @Test
     void pausedStrategyWithPersistedEntriesRemainsMonitored() {
         BotConfig config = new BotConfig();
         config.setActive(false);
