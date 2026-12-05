@@ -45,7 +45,11 @@ bool MarketAnalyzer::fetchClosingPrices(const std::string& symbol, const std::st
 
 std::optional<bool> MarketAnalyzer::fetchVolumeSurge(const std::string& symbol, const std::string& timeframe, double surge_multiplier) {
     CURL* curl = curl_easy_init();
-    if (!curl) return std::nullopt;
+    if (!curl) {
+        std::cerr << "[VOLUME] Could not initialize Binance request for "
+                  << symbol << " " << timeframe << "." << std::endl;
+        return std::nullopt;
+    }
     std::string buffer;
     const std::string endpoint = "https://api.binance.com/api/v3/klines?symbol=" + symbol + "&interval=" + timeframe + "&limit=22";
     curl_easy_setopt(curl, CURLOPT_URL, endpoint.c_str());
@@ -56,21 +60,52 @@ std::optional<bool> MarketAnalyzer::fetchVolumeSurge(const std::string& symbol, 
     long httpCode = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
     curl_easy_cleanup(curl);
-    if (res != CURLE_OK || httpCode != 200) return std::nullopt;
+    if (res != CURLE_OK || httpCode != 200) {
+        std::cerr << "[VOLUME] Binance request failed for " << symbol << " " << timeframe
+                  << " (HTTP " << httpCode;
+        if (res != CURLE_OK) std::cerr << ", " << curl_easy_strerror(res);
+        std::cerr << ")." << std::endl;
+        return std::nullopt;
+    }
     try {
         const auto klines = json::parse(buffer);
-        if (!klines.is_array()) return std::nullopt;
+        if (!klines.is_array() || klines.size() != 22) {
+            std::cerr << "[VOLUME] Expected 22 Binance candles for " << symbol << " "
+                      << timeframe << ", received "
+                      << (klines.is_array() ? klines.size() : 0) << "." << std::endl;
+            return std::nullopt;
+        }
         std::vector<double> volumes;
         for (const auto& kline : klines) {
-            if (kline.is_array() && kline.size() > 5) volumes.push_back(std::stod(kline[5].get<std::string>()));
+            if (!kline.is_array() || kline.size() <= 5 || !kline[5].is_string()) {
+                std::cerr << "[VOLUME] Malformed Binance candle for " << symbol << " "
+                          << timeframe << "." << std::endl;
+                return std::nullopt;
+            }
+            const std::string volumeText = kline[5].get<std::string>();
+            std::size_t parsedLength = 0;
+            const double volume = std::stod(volumeText, &parsedLength);
+            if (parsedLength != volumeText.size() || !std::isfinite(volume) || volume < 0.0) {
+                std::cerr << "[VOLUME] Invalid candle volume for " << symbol << " "
+                          << timeframe << "." << std::endl;
+                return std::nullopt;
+            }
+            volumes.push_back(volume);
         }
-        if (volumes.size() < 22) return std::nullopt;
         const auto completedCandle = volumes.end() - 2;
         const auto baselineStart = completedCandle - 20;
         const double average = std::accumulate(baselineStart, completedCandle, 0.0) / 20.0;
-        return volumeSurge(*completedCandle, average, surge_multiplier);
+        const double ratio = average > 0.0 ? *completedCandle / average : 0.0;
+        const bool passed = volumeSurge(*completedCandle, average, surge_multiplier);
+        std::cout << "[VOLUME CHECK] " << symbol << " " << timeframe
+                  << " completed=" << *completedCandle
+                  << " avg20=" << average << " ratio=" << ratio
+                  << "x required=" << surge_multiplier << "x -> "
+                  << (passed ? "passed" : "failed") << std::endl;
+        return passed;
     } catch (const std::exception& e) {
-        std::cerr << "ERROR volume JSON parse for " << symbol << ": " << e.what() << std::endl;
+        std::cerr << "[VOLUME] Could not parse Binance data for " << symbol << " "
+                  << timeframe << ": " << e.what() << std::endl;
         return std::nullopt;
     }
 }
@@ -122,25 +157,22 @@ bool MarketAnalyzer::hammerPattern(double open, double high, double low, double 
     double body = std::abs(open - close);
     double upperShadow = high - std::max(open, close);
     double lowerShadow = std::min(open, close) - low;
-    double totalCandleSize = high - low;
 
     if (body <= 0.0) return false;
 
     if (side) {
-        const bool bodyInUpperThird = std::min(open, close) >= low + (2.0 * totalCandleSize / 3.0);
-        const bool longLowerShadow = lowerShadow >= multiplier * body;
-        const bool smallUpperShadow = upperShadow <= 0.1 * totalCandleSize;
-        return bodyInUpperThird && longLowerShadow && smallUpperShadow;
+        return lowerShadow > upperShadow && lowerShadow >= multiplier * body;
     }
 
-    const bool bodyInLowerThird = std::max(open, close) <= low + (totalCandleSize / 3.0);
-    const bool longUpperShadow = upperShadow >= multiplier * body;
-    const bool smallLowerShadow = lowerShadow <= 0.1 * totalCandleSize;
-    return bodyInLowerThird && longUpperShadow && smallLowerShadow;
+    return upperShadow > lowerShadow && upperShadow >= multiplier * body;
 }
 
 bool MarketAnalyzer::volumeSurge(double currentVolume, double averageVolume, double surgeMultiplier) {
-    if (averageVolume <= 0) return false;
+    if (!std::isfinite(currentVolume) || !std::isfinite(averageVolume) ||
+        !std::isfinite(surgeMultiplier) || currentVolume < 0.0 ||
+        averageVolume <= 0.0 || surgeMultiplier <= 0.0) {
+        return false;
+    }
     return currentVolume >= (averageVolume * surgeMultiplier);
 }
 

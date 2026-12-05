@@ -24,6 +24,8 @@ int main() {
            "a bullish hammer does not also pass as a shooting star");
     verify(!analyzer.hammerPattern(hammerOpen, hammerHigh, hammerLow, hammerClose, true, 10.0),
            "the configured wick/body multiplier is enforced");
+    verify(analyzer.hammerPattern(10.0, 12.5, 8.0, 11.0, true, 1.5),
+           "a dominant lower wick passes without classic body-position or opposite-wick caps");
 
     const double starOpen = 10.4;
     const double starHigh = 13.0;
@@ -33,10 +35,19 @@ int main() {
            "classic upper-wick shooting star passes");
     verify(!analyzer.hammerPattern(starOpen, starHigh, starLow, starClose, true, 1.5),
            "a shooting star does not also pass as a bullish hammer");
+    verify(analyzer.hammerPattern(11.0, 13.0, 8.5, 10.0, false, 1.5),
+           "a dominant upper wick passes without classic body-position or opposite-wick caps");
     verify(!analyzer.hammerPattern(10.0, 11.0, 9.0, 10.0, true, 0.1),
            "a zero-body candle is not classified as a hammer");
     verify(!analyzer.hammerPattern(10.0, 9.0, 9.5, 9.8, true, 1.0),
            "invalid OHLC values are rejected");
+
+    verify(analyzer.volumeSurge(0.1, 1.0, 0.1),
+           "a 0.1 volume multiplier passes when candle volume is 10% of the baseline");
+    verify(!analyzer.volumeSurge(0.099, 1.0, 0.1),
+           "a 0.1 volume multiplier fails below 10% of the baseline");
+    verify(!analyzer.volumeSurge(1.0, 1.0, 0.0),
+           "invalid zero volume multipliers are rejected");
 
     const auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count();
