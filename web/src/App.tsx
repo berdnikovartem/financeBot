@@ -771,11 +771,8 @@ function ExecutionBoard({
               bot.positionSyncAvailable,
               bot.positionSyncUpdatedAt,
             );
-            const orderFreshness = getDataFreshness(
-              bot.orderSyncAvailable,
-              bot.orderSyncUpdatedAt,
-            );
             const indicatorFreshness = getIndicatorFreshness(bot);
+            const tradingSide = bot.parameters?.trading_side ?? "BOTH";
             return (
               <article className="execution-board-card" key={bot.id}>
                 <header className="execution-board-card-header">
@@ -793,45 +790,39 @@ function ExecutionBoard({
                     Manage <ChevronRight size={14} />
                   </button>
                 </header>
-                <div className="execution-position-grid">
-                  <div className="execution-position long">
-                    <span>
-                      LONG · {positionFreshness.state === "fresh"
-                        ? `${bot.longPositionCount ?? 0} open`
-                        : "sync unknown"}
-                    </span>
-                    <strong>{formatBotPrice(
-                      positionFreshness.state === "fresh" && (bot.longPositionCount ?? 0) > 0
-                        ? bot.lastLongEntryPrice
-                        : undefined,
-                    )}</strong>
-                    <small>Last entry</small>
-                  </div>
-                  <div className="execution-position short">
-                    <span>
-                      SHORT · {positionFreshness.state === "fresh"
-                        ? `${bot.shortPositionCount ?? 0} open`
-                        : "sync unknown"}
-                    </span>
-                    <strong>{formatBotPrice(
-                      positionFreshness.state === "fresh" && (bot.shortPositionCount ?? 0) > 0
-                        ? bot.lastShortEntryPrice
-                        : undefined,
-                    )}</strong>
-                    <small>Last entry</small>
-                  </div>
+                <div className={`execution-position-grid${tradingSide === "BOTH" ? "" : " single-side"}`}>
+                  {tradingSide !== "SHORT" && (
+                    <div className="execution-position long">
+                      <span>
+                        LONG · {positionFreshness.state === "fresh"
+                          ? `${bot.longPositionCount ?? 0} open`
+                          : "sync unknown"}
+                      </span>
+                      <strong>{formatBotPrice(
+                        positionFreshness.state === "fresh" && (bot.longPositionCount ?? 0) > 0
+                          ? bot.lastLongEntryPrice
+                          : undefined,
+                      )}</strong>
+                      <small>Last entry</small>
+                    </div>
+                  )}
+                  {tradingSide !== "LONG" && (
+                    <div className="execution-position short">
+                      <span>
+                        SHORT · {positionFreshness.state === "fresh"
+                          ? `${bot.shortPositionCount ?? 0} open`
+                          : "sync unknown"}
+                      </span>
+                      <strong>{formatBotPrice(
+                        positionFreshness.state === "fresh" && (bot.shortPositionCount ?? 0) > 0
+                          ? bot.lastShortEntryPrice
+                          : undefined,
+                      )}</strong>
+                      <small>Last entry</small>
+                    </div>
+                  )}
                 </div>
-                <div className="execution-data-health" aria-label="Exchange data freshness">
-                  <DataHealthRow
-                    label="Positions"
-                    freshness={positionFreshness}
-                    detail={formatPositionCount(bot, positionFreshness)}
-                  />
-                  <DataHealthRow
-                    label="Orders"
-                    freshness={orderFreshness}
-                    detail={formatOrderCount(bot, orderFreshness)}
-                  />
+                <div className="execution-data-health" aria-label="Indicator data freshness">
                   <DataHealthRow
                     label="Indicators"
                     freshness={indicatorFreshness}
@@ -839,10 +830,6 @@ function ExecutionBoard({
                   />
                 </div>
                 <div className="execution-indicators">
-                  <div className="execution-indicators-heading">
-                    <strong>Indicator checks</strong>
-                    <small>{indicatorFreshness.label}</small>
-                  </div>
                   {statuses.length ? statuses.map((status, index) => (
                     <IndicatorStatusRow key={`${status.type}-${status.timeframe}-${index}`} status={status} />
                   )) : (
@@ -913,23 +900,6 @@ function getIndicatorFreshness(bot: BotConfig): DataFreshness {
     return { state: "unavailable", label: "Partial · some checks unavailable" };
   }
   return freshness;
-}
-
-function formatPositionCount(bot: BotConfig, freshness: DataFreshness): string {
-  const longCount = bot.longPositionCount;
-  const shortCount = bot.shortPositionCount;
-  if (longCount == null || shortCount == null) return "No exchange snapshot";
-  const counts = `LONG ${longCount} · SHORT ${shortCount}`;
-  return freshness.state === "fresh" ? counts : `Last seen · ${counts}`;
-}
-
-function formatOrderCount(bot: BotConfig, freshness: DataFreshness): string {
-  if (bot.pendingOrderCount == null) return "No exchange snapshot";
-  if (bot.pendingOrderCount === 0) {
-    return freshness.state === "fresh" ? "No orders yet" : "Last seen · no orders yet";
-  }
-  const count = `${bot.pendingOrderCount} open`;
-  return freshness.state === "fresh" ? count : `Last seen · ${count}`;
 }
 
 function DataHealthRow({
@@ -1200,9 +1170,6 @@ function MarketOverview({
           </div>
         )
       )}
-      <p className="market-disclaimer">
-        Public Bitunix futures data · 24-hour change calculated from daily open · Not a trading signal
-      </p>
       {promptMarket && createPortal(
         <div
           className="market-dialog-backdrop"
