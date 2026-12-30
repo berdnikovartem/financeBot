@@ -86,6 +86,24 @@ class PasswordResetServiceTests {
     }
 
     @Test
+    void doesNotCreateAChallengeWithoutASenderAddress() {
+        AppUserRepository users = mock(AppUserRepository.class);
+        PasswordResetChallengeRepository challenges = mock(PasswordResetChallengeRepository.class);
+        JavaMailSender mailSender = mock(JavaMailSender.class);
+        AppUser user = new AppUser(EMAIL, "password-hash");
+        when(users.findByEmailForUpdate(EMAIL)).thenReturn(Optional.of(user));
+        PasswordResetService service = new PasswordResetService(
+                users, challenges, mailSender, mock(PasswordEncoder.class),
+                mock(RefreshTokenService.class), SIGNING_SECRET, "");
+
+        service.requestCode(EMAIL);
+
+        verify(challenges, never()).findForUser(isNull());
+        verify(challenges, never()).save(any(PasswordResetChallenge.class));
+        verify(mailSender, never()).send(any(SimpleMailMessage.class));
+    }
+
+    @Test
     void limitsInvalidCodeAttemptsAndRejectsTheCodeAfterTheLimit() {
         AppUserRepository users = mock(AppUserRepository.class);
         PasswordResetChallengeRepository challenges = mock(PasswordResetChallengeRepository.class);

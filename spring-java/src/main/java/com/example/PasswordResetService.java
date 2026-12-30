@@ -58,6 +58,10 @@ public class PasswordResetService {
         String normalizedEmail = normalizeEmail(email);
         AppUser user = users.findByEmailForUpdate(normalizedEmail).orElse(null);
         if (user == null) return;
+        if (fromAddress.isBlank()) {
+            logger.error("Password reset email is not configured; set MAIL_FROM or MAIL_USERNAME.");
+            return;
+        }
 
         Instant now = Instant.now();
         PasswordResetChallenge challenge = challenges.findForUser(user.getId()).orElse(null);

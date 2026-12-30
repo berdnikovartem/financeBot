@@ -17,13 +17,13 @@ services:
       APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?APP_ENCRYPTION_KEY must be set}
       APP_COOKIES_SECURE: ${APP_COOKIES_SECURE:-false}
       APP_WORKER_SERVICE_TOKEN: ${APP_WORKER_SERVICE_TOKEN:?APP_WORKER_SERVICE_TOKEN must be set}
-      MAIL_HOST: ${MAIL_HOST:-localhost}
+      MAIL_HOST: ${MAIL_HOST:-smtp.gmail.com}
       MAIL_PORT: ${MAIL_PORT:-587}
       MAIL_USERNAME: ${MAIL_USERNAME:-}
       MAIL_PASSWORD: ${MAIL_PASSWORD:-}
       MAIL_SMTP_AUTH: ${MAIL_SMTP_AUTH:-true}
       MAIL_SMTP_STARTTLS: ${MAIL_SMTP_STARTTLS:-true}
-      MAIL_FROM: ${MAIL_FROM:-no-reply@financebot.local}
+      MAIL_FROM: ${MAIL_FROM:-${MAIL_USERNAME:-}}
     networks:
       - bot-network
 
