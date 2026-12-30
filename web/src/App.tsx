@@ -1,3 +1,4 @@
+import { Backtest } from "./BacktestPanel";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -1368,6 +1369,7 @@ function BotsView({
   onCancel: () => void;
 }) {
   const [newBot, setNewBot] = useState(Boolean(initialSymbol));
+  const [editorDirty, setEditorDirty] = useState(false);
   const [draftSymbol, setDraftSymbol] = useState(initialSymbol ?? "");
 
   useEffect(() => {
@@ -1397,6 +1399,7 @@ function BotsView({
           </button>
         }
       />
+      {liveBot && !newBot && <Backtest key={liveBot.id + ":" + liveBot.updatedAt} bot={liveBot} dirty={editorDirty} />}
       <div className="bot-layout strategy-dashboard-layout">
         <div className="bot-list strategy-dashboard-list">
           {bots.length ? (
@@ -1497,6 +1500,7 @@ function BotsView({
         {selectedBot || newBot ? (
           <BotEditor
             bot={selectedBot}
+            onDirty={setEditorDirty}
             chartBot={liveBot}
             initialSymbol={draftSymbol}
             onSave={onSave}
@@ -2348,6 +2352,7 @@ function TradingViewOrdersChart({
 }
 
 function BotEditor({
+  onDirty,
   bot,
   chartBot,
   initialSymbol,
@@ -2356,6 +2361,7 @@ function BotEditor({
   onCancel,
 }: {
   bot: BotConfig | null;
+  onDirty: (dirty: boolean) => void;
   chartBot: BotConfig | null;
   initialSymbol: string;
   onSave: (symbol: string, draft: BotDraft) => Promise<void>;
@@ -2404,6 +2410,16 @@ function BotEditor({
     setSymbol(bot?.symbol ?? initialSymbol);
     setDraft(nextBot);
   }, [bot, initialSymbol]);
+  useEffect(() => {
+    if (!bot) return onDirty(false);
+    const saved = normalizeParameters(bot.parameters);
+    onDirty(symbol !== bot.symbol || draft.active !== bot.active ||
+      draft.price_step_percentage !== bot.price_step_percentage ||
+      draft.exchange !== (bot.exchange ?? "BITUNIX") ||
+      draft.take_profit_percentage !== bot.take_profit_percentage ||
+      draft.trade_quantity !== bot.trade_quantity ||
+      JSON.stringify(draft.parameters) !== JSON.stringify(saved));
+  }, [draft, symbol, bot, onDirty]);
   function updateParam<K extends keyof BotDraft["parameters"]>(
     key: K,
     value: BotDraft["parameters"][K],
