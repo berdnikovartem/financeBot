@@ -539,6 +539,17 @@ function AuthScreen({
               />
             </label>
           )}
+          {!resetMode && mode === "login" && (
+            <div className="auth-forgot">
+              <button
+                type="button"
+                className="text-button"
+                onClick={startPasswordReset}
+              >
+                Forgot password?
+              </button>
+            </div>
+          )}
           {resetMode && resetCodeSent && (
             <>
               <label>
@@ -592,12 +603,6 @@ function AuthScreen({
             <button type="button" onClick={returnToSignIn}>Back to sign in</button>
           ) : (
             <>
-              {mode === "login" && (
-                <>
-                  <button type="button" onClick={startPasswordReset}>Forgot password?</button>
-                  {" · "}
-                </>
-              )}
               {mode === "login" ? "New to Averty?" : "Already have an account?"}{" "}
               <button
                 type="button"
