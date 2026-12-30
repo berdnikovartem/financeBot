@@ -37,6 +37,11 @@ public class RefreshTokenService {
         });
     }
 
+    @Transactional
+    public void revokeAll(AppUser user) {
+        tokens.revokeAllForUser(user.getId(), Instant.now());
+    }
+
     private String hash(String rawToken) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")

@@ -394,11 +394,62 @@ function AuthScreen({
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [resetMode, setResetMode] = useState(false);
+  const [resetCodeSent, setResetCodeSent] = useState(false);
+  const [resetCode, setResetCode] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [resetSubmitting, setResetSubmitting] = useState(false);
+  const [resetNotice, setResetNotice] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
   async function submit(event: FormEvent) {
     event.preventDefault();
     setSubmitting(true);
     await onSubmit(email, password);
     setSubmitting(false);
+  }
+  async function submitReset(event: FormEvent) {
+    event.preventDefault();
+    setResetSubmitting(true);
+    setResetNotice(null);
+    try {
+      if (!resetCodeSent) {
+        const result = await api.requestPasswordResetCode(email);
+        setResetCodeSent(true);
+        setResetNotice({ type: "success", text: result.message });
+      } else {
+        const result = await api.confirmPasswordReset(email, resetCode, newPassword);
+        setResetMode(false);
+        setResetCodeSent(false);
+        setResetCode("");
+        setNewPassword("");
+        setPassword("");
+        onModeChange("login");
+        setResetNotice({ type: "success", text: result.message });
+      }
+    } catch (error) {
+      setResetNotice({
+        type: "error",
+        text: error instanceof Error ? error.message : "Could not reset the password",
+      });
+    } finally {
+      setResetSubmitting(false);
+    }
+  }
+  function startPasswordReset() {
+    setResetMode(true);
+    setResetCodeSent(false);
+    setResetCode("");
+    setNewPassword("");
+    setResetNotice(null);
+  }
+  function returnToSignIn() {
+    setResetMode(false);
+    setResetCodeSent(false);
+    setResetCode("");
+    setNewPassword("");
+    setResetNotice(null);
   }
   return (
     <div className="auth-page">
@@ -440,15 +491,26 @@ function AuthScreen({
         </div>
         <div className="auth-heading">
           <span className="eyebrow">PRIVATE WORKSPACE</span>
-          <h2>{mode === "login" ? "Welcome back." : "Open your workspace."}</h2>
+          <h2>
+            {resetMode
+              ? "Reset your password."
+              : mode === "login"
+                ? "Welcome back."
+                : "Open your workspace."}
+          </h2>
           <p>
-            {mode === "login"
-              ? "Sign in to manage your strategies."
-              : "Set up your private trading control room."}
+            {resetMode
+              ? resetCodeSent
+                ? "Enter the 8-digit code sent to your account email and choose a new password."
+                : "We’ll send a one-time reset code to the email address linked to your account."
+              : mode === "login"
+                ? "Sign in to manage your strategies."
+                : "Set up your private trading control room."}
           </p>
         </div>
-        {notice && <Notice notice={notice} />}
-        <form onSubmit={submit} className="auth-form">
+        {!resetMode && notice && <Notice notice={notice} />}
+        {resetNotice && <Notice notice={resetNotice} />}
+        <form onSubmit={resetMode ? submitReset : submit} className="auth-form">
           <label>
             Email address
             <input
@@ -458,40 +520,95 @@ function AuthScreen({
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@example.com"
+              disabled={resetMode && resetCodeSent}
             />
           </label>
-          <label>
-            Password
-            <input
-              type="password"
-              required
-              minLength={12}
-              autoComplete={
-                mode === "login" ? "current-password" : "new-password"
-              }
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="At least 12 characters"
-            />
-          </label>
-          <button className="primary-button wide" disabled={submitting}>
-            {submitting
-              ? "Securing session..."
-              : mode === "login"
-                ? "Enter control room"
-                : "Create workspace"}
+          {!resetMode && (
+            <label>
+              Password
+              <input
+                type="password"
+                required
+                minLength={12}
+                autoComplete={
+                  mode === "login" ? "current-password" : "new-password"
+                }
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="At least 12 characters"
+              />
+            </label>
+          )}
+          {resetMode && resetCodeSent && (
+            <>
+              <label>
+                Reset code
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  pattern="[0-9]{8}"
+                  maxLength={8}
+                  required
+                  value={resetCode}
+                  onChange={(e) => setResetCode(e.target.value)}
+                  placeholder="8-digit code"
+                />
+              </label>
+              <label>
+                New password
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  minLength={12}
+                  required
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="At least 12 characters"
+                />
+              </label>
+            </>
+          )}
+          <button
+            className="primary-button wide"
+            disabled={resetMode ? resetSubmitting : submitting}
+          >
+            {resetMode
+              ? resetSubmitting
+                ? "Updating password..."
+                : resetCodeSent
+                  ? "Reset password"
+                  : "Send reset code"
+              : submitting
+                ? "Securing session..."
+                : mode === "login"
+                  ? "Enter control room"
+                  : "Create workspace"}
             <ArrowRight size={17} />
           </button>
         </form>
         <div className="auth-switch">
-          {mode === "login" ? "New to Averty?" : "Already have an account?"}{" "}
-          <button
-            onClick={() =>
-              onModeChange(mode === "login" ? "register" : "login")
-            }
-          >
-            {mode === "login" ? "Create account" : "Sign in"}
-          </button>
+          {resetMode ? (
+            <button type="button" onClick={returnToSignIn}>Back to sign in</button>
+          ) : (
+            <>
+              {mode === "login" && (
+                <>
+                  <button type="button" onClick={startPasswordReset}>Forgot password?</button>
+                  {" · "}
+                </>
+              )}
+              {mode === "login" ? "New to Averty?" : "Already have an account?"}{" "}
+              <button
+                type="button"
+                onClick={() =>
+                  onModeChange(mode === "login" ? "register" : "login")
+                }
+              >
+                {mode === "login" ? "Create account" : "Sign in"}
+              </button>
+            </>
+          )}
         </div>
         <div className="security-note">
           <ShieldCheck size={16} />

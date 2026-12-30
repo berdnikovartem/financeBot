@@ -20,13 +20,19 @@ public class WorkerSessionController {
     @GetMapping("/session")
     public ResponseEntity<WorkerSessionResponse> session(Authentication authentication) {
         AppUser user = users.findByEmail(authentication.getName()).orElseThrow();
-        if (user.getBitunixApiKeyEncrypted() == null || user.getBitunixApiSecretEncrypted() == null) {
+        boolean hasBitunixCredentials = user.getBitunixApiKeyEncrypted() != null &&
+                user.getBitunixApiSecretEncrypted() != null;
+        boolean hasPionexCredentials = user.getPionexApiKeyEncrypted() != null &&
+                user.getPionexApiSecretEncrypted() != null;
+        if (!hasBitunixCredentials && !hasPionexCredentials) {
             return ResponseEntity.notFound().build();
         }
         return ResponseEntity.ok(new WorkerSessionResponse(
                 user.getEmail(),
-                encryption.decrypt(user.getBitunixApiKeyEncrypted()),
-                encryption.decrypt(user.getBitunixApiSecretEncrypted()),
+                hasBitunixCredentials ? encryption.decrypt(user.getBitunixApiKeyEncrypted()) : "",
+                hasBitunixCredentials ? encryption.decrypt(user.getBitunixApiSecretEncrypted()) : "",
+                hasPionexCredentials ? encryption.decrypt(user.getPionexApiKeyEncrypted()) : "",
+                hasPionexCredentials ? encryption.decrypt(user.getPionexApiSecretEncrypted()) : "",
                 java.util.List.of()));
     }
 }

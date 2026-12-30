@@ -44,6 +44,7 @@ public class AppUser {
     public String getPionexApiKeyEncrypted() { return pionexApiKeyEncrypted; }
     public String getPionexApiSecretEncrypted() { return pionexApiSecretEncrypted; }
 
+    public void setPasswordHash(String value) { this.passwordHash = value; }
     public void setBitunixApiKeyEncrypted(String value) { this.bitunixApiKeyEncrypted = value; }
     public void setBitunixApiSecretEncrypted(String value) { this.bitunixApiSecretEncrypted = value; }
     public void setPionexApiKeyEncrypted(String value) { this.pionexApiKeyEncrypted = value; }

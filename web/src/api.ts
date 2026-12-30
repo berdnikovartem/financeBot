@@ -135,6 +135,20 @@ export function register(email: string, password: string) {
   return request<{ email: string }>('/v1/auth/browser/register', { method: 'POST', body: JSON.stringify({ email, password }) })
 }
 
+export function requestPasswordResetCode(email: string) {
+  return request<{ message: string }>('/v1/auth/browser/password-reset/request', {
+    method: 'POST',
+    body: JSON.stringify({ email }),
+  })
+}
+
+export function confirmPasswordReset(email: string, code: string, newPassword: string) {
+  return request<{ message: string }>('/v1/auth/browser/password-reset/confirm', {
+    method: 'POST',
+    body: JSON.stringify({ email, code, newPassword }),
+  })
+}
+
 export function refresh() {
   return request<{ email: string }>('/v1/auth/browser/refresh', { method: 'POST', body: '{}' })
 }
