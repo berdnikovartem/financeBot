@@ -26,6 +26,9 @@ public class BotConfig{
     @Column(unique = true, nullable = false) //unique allows only one symbol per database
     private String symbol;
 
+    @Column(name = "exchange", nullable = false)
+    private String exchange = "BITUNIX";
+
     @Column(name = "price_step_percentage")
     private Double priceStepPercentage;
 
@@ -150,6 +153,14 @@ public class BotConfig{
         this.symbol = symbol;
     }
 
+    public String getExchange() {
+        return exchange == null ? "BITUNIX" : exchange;
+    }
+
+    public void setExchange(String exchange) {
+        this.exchange = exchange == null ? "BITUNIX" : exchange.trim().toUpperCase(java.util.Locale.ROOT);
+    }
+
     public Instant getUpdatedAt() {
         return updatedAt;
     }
@@ -178,7 +189,7 @@ public class BotConfig{
     }
 
     public void setParameters(Map<String, Object> parameters) {
-        this.parameters = parameters;
+        this.parameters = parameters == null ? null : new java.util.HashMap<>(parameters);
     }
 
     @JsonProperty("price_step_percentage")

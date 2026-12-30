@@ -236,12 +236,24 @@ bool ConfigFetcher::fetchWorkerSessions(std::vector<WorkerSession>& sessions_out
         for (const auto& session_json : payload) {
             WorkerSession session;
             session.email = session_json.value("email", "");
-            session.api_key = session_json.value("apiKey", "");
-            session.api_secret = session_json.value("apiSecret", "");
-            if (session.email.empty() || session.api_key.empty() || session.api_secret.empty()) continue;
+            session.api_key = session_json.value("bitunixApiKey", "");
+            session.api_secret = session_json.value("bitunixApiSecret", "");
+            session.pionex_api_key = session_json.value("pionexApiKey", "");
+            session.pionex_api_secret = session_json.value("pionexApiSecret", "");
+            if (session.email.empty()) continue;
             for (const auto& item : session_json.value("configs", json::array())) {
                 BotParams config;
                 config.symbol = item.value("symbol", "UNKNOWN");
+                config.exchange = item.value("exchange", std::string("BITUNIX"));
+                if ((config.exchange == "BITUNIX" &&
+                     (session.api_key.empty() || session.api_secret.empty())) ||
+                    (config.exchange == "PIONEX" &&
+                     (session.pionex_api_key.empty() || session.pionex_api_secret.empty()))) {
+                    std::cerr << "[WORKER CONFIG] Skipping " << config.symbol
+                              << " because " << config.exchange
+                              << " credentials are not configured." << std::endl;
+                    continue;
+                }
                 config.active = item.value("active", true);
                 config.price_step_percentage = item.value("price_step_percentage", 0.0);
                 config.last_long_entry_price = item.value("last_long_entry_price", 0.0);

@@ -27,6 +27,7 @@ export type IndicatorStatus = {
 export type BotConfig = {
   id: number
   symbol: string
+  exchange: 'BITUNIX' | 'PIONEX'
   updatedAt: string
   active: boolean
   price_step_percentage: number
@@ -69,6 +70,7 @@ export type BotConfig = {
 }
 
 export type BotDraft = {
+  exchange: 'BITUNIX' | 'PIONEX'
   active: boolean
   price_step_percentage: number
   take_profit_percentage: number
@@ -162,8 +164,8 @@ export function deleteBot(symbol: string) {
   return request<void>(`/v1/config/${encodeURIComponent(symbol)}`, { method: 'DELETE' })
 }
 
-export function saveCredentials(apiKey: string, apiSecret: string) {
-  return request<void>('/v1/me/exchange-credentials', {
+export function saveCredentials(exchange: 'BITUNIX' | 'PIONEX', apiKey: string, apiSecret: string) {
+  return request<void>(`/v1/me/exchange-credentials/${exchange.toLowerCase()}`, {
     method: 'PUT',
     body: JSON.stringify({ apiKey, apiSecret }),
   })

@@ -23,6 +23,7 @@ struct PatternConfig { std::string timeframe = "1h"; double multiplier = 1.5; };
 
 struct BotParams { //basic values
     std::string symbol;
+    std::string exchange = "BITUNIX";
     bool active = false;
     std::vector<RsiConfig> rsi_indicators;
     std::vector<PatternConfig> hammer_indicators;
@@ -58,6 +59,8 @@ struct WorkerSession {
     std::string email;
     std::string api_key;
     std::string api_secret;
+    std::string pionex_api_key;
+    std::string pionex_api_secret;
     std::vector<BotParams> configs;
 };
 

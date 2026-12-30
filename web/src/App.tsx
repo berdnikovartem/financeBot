@@ -37,6 +37,7 @@ type View = "overview" | "bots" | "credentials";
 type AuthMode = "login" | "register";
 
 const emptyDraft: BotDraft = {
+  exchange: "BITUNIX",
   active: true,
   price_step_percentage: 0,
   take_profit_percentage: 5,
@@ -187,7 +188,7 @@ function App() {
 
   async function handleDelete(symbol: string) {
     const confirmed = window.confirm(
-      `Delete the ${symbol} strategy and its saved configuration? This does not close or cancel any live Bitunix positions or orders.`,
+      `Delete the ${symbol} strategy and its saved configuration? This does not close or cancel any live exchange positions or orders.`,
     );
     if (!confirmed) return;
     try {
@@ -2372,6 +2373,7 @@ function BotEditor({
   const [draft, setDraft] = useState<BotDraft>(
     bot
       ? {
+        exchange: bot.exchange ?? "BITUNIX",
           active: bot.active,
           price_step_percentage: bot.price_step_percentage ?? 0,
           take_profit_percentage: bot.take_profit_percentage ?? 0,
@@ -2388,6 +2390,7 @@ function BotEditor({
   useEffect(() => {
     const nextBot = bot
       ? {
+          exchange: bot.exchange ?? "BITUNIX",
           active: bot.active,
           price_step_percentage: bot.price_step_percentage ?? 0,
           take_profit_percentage: bot.take_profit_percentage ?? 0,
@@ -2488,6 +2491,30 @@ function BotEditor({
           disabled={Boolean(bot) || saving}
         />
       </label>
+      <label className="field full">
+        Exchange
+        <select
+          value={draft.exchange}
+          onChange={(event) => {
+            const exchange = event.target.value as BotDraft["exchange"];
+            setDraft((current) => ({
+              ...current,
+              exchange,
+              parameters: {
+                ...current.parameters,
+                ...(exchange === "PIONEX" ? { trading_side: "LONG" as const } : {}),
+              },
+            }));
+          }}
+          disabled={saving}
+        >
+          <option value="BITUNIX">Bitunix · Perpetual futures</option>
+          <option value="PIONEX">Pionex · Spot</option>
+        </select>
+        {draft.exchange === "PIONEX" && (
+          <small>Pionex spot strategies are long-only. Futures and native Pionex bots are not supported.</small>
+        )}
+      </label>
       <MarketChart symbol={symbol} bot={chartBot ?? bot} />
       <div className="field-grid">
         <label className="field">
@@ -2502,9 +2529,9 @@ function BotEditor({
             }
             disabled={saving}
           >
-            <option value="BOTH">Long + Short</option>
+            {draft.exchange === "BITUNIX" && <option value="BOTH">Long + Short</option>}
             <option value="LONG">Long only</option>
-            <option value="SHORT">Short only</option>
+            {draft.exchange === "BITUNIX" && <option value="SHORT">Short only</option>}
           </select>
         </label>
         <label className="field">
@@ -2561,7 +2588,7 @@ function BotEditor({
           />
         </label>
       </div>
-      <OrderMinimumPreview symbol={symbol} quantity={draft.trade_quantity} />
+      <OrderMinimumPreview exchange={draft.exchange} symbol={symbol} quantity={draft.trade_quantity} />
       <div className="field-grid">
         <label className="field">
           Step distance %
@@ -2668,12 +2695,21 @@ function TimeframeOptions() {
   return <><option>1m</option><option>5m</option><option>15m</option><option>1h</option><option>4h</option></>;
 }
 
-function OrderMinimumPreview({ symbol, quantity }: { symbol: string; quantity: number }) {
+function OrderMinimumPreview({ exchange, symbol, quantity }: {
+  exchange: BotDraft["exchange"];
+  symbol: string;
+  quantity: number;
+}) {
   const [market, setMarket] = useState<{ base: string; price: number; minimumQuantity: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const normalizedSymbol = symbol.trim().toUpperCase();
 
   useEffect(() => {
+    if (exchange === "PIONEX") {
+      setMarket(null);
+      setError(null);
+      return;
+    }
     if (!/^[A-Z0-9]{2,30}$/.test(normalizedSymbol)) {
       setMarket(null);
       setError(null);
@@ -2725,7 +2761,7 @@ function OrderMinimumPreview({ symbol, quantity }: { symbol: string; quantity: n
       window.clearInterval(timer);
       controller?.abort();
     };
-  }, [normalizedSymbol]);
+  }, [exchange, normalizedSymbol]);
 
   const notional = market && Number.isFinite(quantity) && quantity > 0
     ? quantity * market.price
@@ -2735,7 +2771,9 @@ function OrderMinimumPreview({ symbol, quantity }: { symbol: string; quantity: n
 
   return (
     <div className={`order-size-preview${belowMinimum ? " below-minimum" : ""}`} aria-live="polite">
-      {market && notional !== null && minimumNotional !== null ? (
+      {exchange === "PIONEX" ? (
+        <small>Pionex spot orders use base-asset quantity. The exchange applies the pair’s current size and notional filters when placing an order.</small>
+      ) : market && notional !== null && minimumNotional !== null ? (
         <>
           <div>
             <span>Estimated order value</span>
@@ -2795,6 +2833,7 @@ function IndicatorEditor<T>({
 }
 
 function CredentialsView({ onSaved }: { onSaved: () => void }) {
+  const [exchange, setExchange] = useState<"BITUNIX" | "PIONEX">("BITUNIX");
   const [apiKey, setApiKey] = useState("");
   const [apiSecret, setApiSecret] = useState("");
   const [saving, setSaving] = useState(false);
@@ -2804,7 +2843,7 @@ function CredentialsView({ onSaved }: { onSaved: () => void }) {
     setSaving(true);
     setSaveError(null);
     try {
-      await api.saveCredentials(apiKey, apiSecret);
+      await api.saveCredentials(exchange, apiKey, apiSecret);
       setApiKey("");
       setApiSecret("");
       onSaved();
@@ -2822,7 +2861,7 @@ function CredentialsView({ onSaved }: { onSaved: () => void }) {
     <>
       <PageHeader
         eyebrow="EXCHANGE ACCESS"
-        title="Connect Bitunix."
+        title={`Connect ${exchange === "BITUNIX" ? "Bitunix" : "Pionex"}.`}
         description="Your credentials are encrypted before they reach storage."
       />
       <div className="credentials-layout">
@@ -2853,10 +2892,21 @@ function CredentialsView({ onSaved }: { onSaved: () => void }) {
         </div>
         <form className="credential-form" onSubmit={submit}>
           {saveError && <p className="credential-error" role="alert">{saveError}</p>}
+          <label className="field">
+            Exchange
+            <select
+              value={exchange}
+              onChange={(event) => setExchange(event.target.value as "BITUNIX" | "PIONEX")}
+              disabled={saving}
+            >
+              <option value="BITUNIX">Bitunix</option>
+              <option value="PIONEX">Pionex</option>
+            </select>
+          </label>
           <div className="form-section-title">
             <KeyRound size={18} />
             <div>
-              <strong>Bitunix API credentials</strong>
+              <strong>{exchange === "BITUNIX" ? "Bitunix" : "Pionex"} API credentials</strong>
               <small>Use a key with only the permissions this bot needs.</small>
             </div>
           </div>

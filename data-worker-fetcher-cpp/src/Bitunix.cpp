@@ -286,7 +286,9 @@ size_t BitunixExchange::WriteCallback(void* contents, size_t size, size_t nmemb,
 
 bool BitunixExchange::placeOrder(const std::string& symbol, const std::string& side,
                                  const std::string& positionSide, const std::string& tradeSide,
-                                 double quantity) {
+                                 double quantity, int entrySequence, double referencePrice,
+                                 int* exchangeEntrySequence,
+                                 double* executedQuantity, double* executedPrice) {
     if (apiKey.empty() || apiSecret.empty() || quantity <= 0.0 ||
         (tradeSide != "OPEN" && tradeSide != "CLOSE")) {
         std::cerr << "[Bitunix] Refusing order with missing credentials or invalid quantity" << std::endl;
@@ -370,6 +372,9 @@ bool BitunixExchange::placeOrder(const std::string& symbol, const std::string& s
                 response["data"].contains("orderId")) {
                 std::cout << "[Bitunix] Order accepted: " << side << " " << positionSide << " "
                           << quantity << " " << symbol << std::endl;
+                if (executedQuantity) *executedQuantity = quantity;
+                if (executedPrice) *executedPrice = referencePrice;
+                if (exchangeEntrySequence) *exchangeEntrySequence = entrySequence;
                 return true;
             }
         } catch (const json::exception& exception) {
@@ -613,6 +618,7 @@ bool BitunixExchange::getPendingPositions(const std::string& symbol,
 
 bool BitunixExchange::getPositionEntryFills(const std::string& symbol,
                                            const BitunixPosition& position,
+                                           const std::vector<int>&,
                                            std::vector<PositionEntryFill>& fills) {
     if (apiKey.empty() || apiSecret.empty() || position.position_id.empty() ||
         (position.side != "LONG" && position.side != "SHORT")) {
@@ -902,20 +908,24 @@ bool BitunixExchange::reconcileCycleTakeProfits(const std::string& symbol,
 
 bool BitunixExchange::openLong(const std::string& symbol, double quantity) {
     // To open a Long, we BUY on the LONG position side
-    return placeOrder(symbol, "BUY", "LONG", "OPEN", quantity);
+    return placeOrder(symbol, "BUY", "LONG", "OPEN", quantity, 0, 0.0,
+                      nullptr, nullptr, nullptr);
 }
 
 bool BitunixExchange::closeLong(const std::string& symbol, double quantity) {
     // To close a Long, we SELL on the LONG position side
-    return placeOrder(symbol, "SELL", "LONG", "CLOSE", quantity);
+    return placeOrder(symbol, "SELL", "LONG", "CLOSE", quantity, 0, 0.0,
+                      nullptr, nullptr, nullptr);
 }
 
 bool BitunixExchange::openShort(const std::string& symbol, double quantity) {
     // To open a Short, we SELL on the SHORT position side
-    return placeOrder(symbol, "SELL", "SHORT", "OPEN", quantity);
+    return placeOrder(symbol, "SELL", "SHORT", "OPEN", quantity, 0, 0.0,
+                      nullptr, nullptr, nullptr);
 }
 
 bool BitunixExchange::closeShort(const std::string& symbol, double quantity) {
     // To close a Short, we BUY on the SHORT position side
-    return placeOrder(symbol, "BUY", "SHORT", "CLOSE", quantity);
+    return placeOrder(symbol, "BUY", "SHORT", "CLOSE", quantity, 0, 0.0,
+                      nullptr, nullptr, nullptr);
 }

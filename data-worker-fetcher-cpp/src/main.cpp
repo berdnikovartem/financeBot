@@ -16,7 +16,10 @@
 #include "ConfigFetcher.h"
 #include "MarketAnalyzer.h"
 #include "Bitunix.h"
+#include "Pionex.h"
+#include "TradingExchange.h"
 #include "TradeEntryState.h"
+#include <memory>
 
 size_t TelegramWriteCallback(void* contents, size_t size, size_t nmemb, void* userp) {
     ((std::string*)userp)->append((char*)contents, size * nmemb);
@@ -137,7 +140,7 @@ void restoreEntrySequences(PositionState& state, const std::vector<int>& savedSe
             state.entry_prices, state.entry_sequences, state.tp_filled_entry_sequences);
 }
 
-bool executeOrderAndNotify(BitunixExchange& exchange, const std::string& session_email,
+bool executeOrderAndNotify(TradingExchange& exchange, const std::string& session_email,
                            const BotParams& bot, const std::string& side,
                            const std::string& signal_type, double rsi, double close_price,
                            PositionBook& positions, ConfigFetcher& configFetcher,
@@ -194,33 +197,46 @@ bool executeOrderAndNotify(BitunixExchange& exchange, const std::string& session
         return false;
     }
 
-    const double new_quantity = position.quantity + quantity;
-    const double average_entry_price =
-            ((position.average_entry_price * position.quantity) + (close_price * quantity)) / new_quantity;
     const bool take_profit_per_trade = bot.take_profit_scope == "TRADE";
-    const double take_profit_basis = take_profit_per_trade ? close_price : average_entry_price;
-    const double target_price = position_side == "LONG"
-            ? take_profit_basis * (1.0 + bot.take_profit_pct)
-            : take_profit_basis * (1.0 - bot.take_profit_pct);
     onOrderAttempt();
-    const bool success = exchange.placeOrder(bot.symbol, order_side, position_side, "OPEN", quantity);
+    int exchange_entry_sequence = position.entry_count + 1;
+    double executed_quantity = quantity;
+    double executed_price = close_price;
+    const bool success = exchange.placeOrder(bot.symbol, order_side, position_side, "OPEN",
+                                             quantity, position.entry_count + 1, close_price,
+                                             &exchange_entry_sequence,
+                                             &executed_quantity, &executed_price);
 
     if (success) {
+        if (!std::isfinite(executed_quantity) || executed_quantity <= 0.0 ||
+            !std::isfinite(executed_price) || executed_price <= 0.0) {
+            std::cerr << " [ERROR] Exchange accepted an entry without a verifiable fill for "
+                      << bot.symbol << "; position state was not advanced." << std::endl;
+            return false;
+        }
+        const double new_quantity = position.quantity + executed_quantity;
+        const double average_entry_price =
+                ((position.average_entry_price * position.quantity) +
+                 (executed_price * executed_quantity)) / new_quantity;
+        const double take_profit_basis = take_profit_per_trade ? executed_price : average_entry_price;
+        const double target_price = position_side == "LONG"
+                ? take_profit_basis * (1.0 + bot.take_profit_pct)
+                : take_profit_basis * (1.0 - bot.take_profit_pct);
         std::cout << " [SUCCESS] " << position_side << " position created for " << bot.symbol << std::endl;
         std::string alert = " POSITION OPENED [" + position_side + "]\n" +
                             "Symbol: " + bot.symbol + "\n" +
                             "Trigger: " + signal_type + "\n" +
-                            "Entry Price: $" + std::to_string(close_price) + "\n" +
+                            "Entry Price: $" + std::to_string(executed_price) + "\n" +
                             "RSI: " + std::to_string(rsi);
         position.average_entry_price = average_entry_price;
         position.quantity = new_quantity;
-        position.last_entry_price = close_price;
+        position.last_entry_price = executed_price;
         ++position.entry_count;
-        position.entry_prices.push_back(close_price);
+        position.entry_prices.push_back(executed_price);
         if (position.entry_sequences.size() + 1 != position.entry_prices.size()) {
             position.entry_sequences.assign(position.entry_prices.size() - 1, 0);
         }
-        position.entry_sequences.push_back(position.entry_count);
+        position.entry_sequences.push_back(exchange_entry_sequence);
         if (!persistCycleState(configFetcher, session_email, bot.symbol, positions)) {
             std::cerr << " [WORKER STATE] Trade opened but cycle progress was not persisted for "
                       << bot.symbol << "." << std::endl;
@@ -234,7 +250,7 @@ bool executeOrderAndNotify(BitunixExchange& exchange, const std::string& session
                                    })
                     : open_positions.end();
             if (openPositionFound == open_positions.end() ||
-                !exchange.placeTradeTakeProfitLimit(bot.symbol, *openPositionFound, quantity,
+                !exchange.placeTradeTakeProfitLimit(bot.symbol, *openPositionFound, executed_quantity,
                                                     target_price, position.entry_count)) {
                 std::cerr << " [TP ERROR] Entry opened but standalone LIMIT take-profit could not be "
                           << "confirmed for " << bot.symbol << " " << position_side << "." << std::endl;
@@ -298,8 +314,40 @@ int main() {
                       << " across " << sessions.size() << " user session(s)" << std::endl;
 
             for (const auto& session : sessions) {
-                BitunixExchange exchange(session.api_key, session.api_secret);
                 for (const auto& bot : session.configs) {
+                std::unique_ptr<TradingExchange> exchange;
+                if (bot.exchange == "BITUNIX") {
+                    if (session.api_key.empty() || session.api_secret.empty()) {
+                        std::cerr << "[WORKER CONFIG] Missing Bitunix credentials for "
+                                  << bot.symbol << "; skipping." << std::endl;
+                        continue;
+                    }
+                    exchange = std::make_unique<BitunixExchange>(session.api_key, session.api_secret);
+                } else if (bot.exchange == "PIONEX") {
+                    if (session.pionex_api_key.empty() || session.pionex_api_secret.empty()) {
+                        std::cerr << "[WORKER CONFIG] Missing Pionex credentials for "
+                                  << bot.symbol << "; skipping." << std::endl;
+                        continue;
+                    }
+                    if (bot.trading_side != "LONG") {
+                        std::cerr << "[WORKER CONFIG] Pionex spot strategy " << bot.symbol
+                                  << " must be LONG-only; skipping all trading actions." << std::endl;
+                        continue;
+                    }
+                    if (!PionexExchange::isSupportedSymbol(bot.symbol)) {
+                        std::cerr << "[WORKER CONFIG] Unsupported Pionex spot symbol "
+                                  << bot.symbol << "; skipping." << std::endl;
+                        continue;
+                    }
+                    exchange = std::make_unique<PionexExchange>(
+                            session.pionex_api_key, session.pionex_api_secret,
+                            session.email, bot.symbol);
+                } else {
+                    std::cerr << "[WORKER CONFIG] Unsupported exchange " << bot.exchange
+                              << " for " << bot.symbol << "; refusing to trade." << std::endl;
+                    continue;
+                }
+                TradingExchange& active_exchange = *exchange;
                 const std::string strategy_key = session.email + ":" + bot.symbol;
                 active_strategy_keys.insert(strategy_key);
                 const std::string long_key = strategy_key + ":LONG";
@@ -343,10 +391,10 @@ int main() {
                           << " | Step distance: " << bot.price_step_percentage << "%" << std::endl;
 
                 std::vector<BitunixPosition> open_positions;
-                if (!exchange.getPendingPositions(bot.symbol, open_positions)) {
+                if (!active_exchange.getPendingPositions(bot.symbol, open_positions)) {
                     int pending_order_count = 0;
                     std::vector<ActiveTakeProfitOrder> active_take_profit_orders;
-                    const bool orders_available = exchange.getPendingBotTakeProfitOrders(
+                    const bool orders_available = active_exchange.getPendingBotTakeProfitOrders(
                             bot.symbol, active_take_profit_orders, pending_order_count);
                     persistSyncHealth(config_fetcher, session.email, bot.symbol, false,
                                       0, 0, orders_available, pending_order_count,
@@ -379,7 +427,63 @@ int main() {
                         }
                         cycle_state_changed = true;
                     }
+                    if (bot.exchange == "PIONEX") {
+                        std::vector<PositionEntryFill> exchange_fills;
+                        if (!active_exchange.getPositionEntryFills(
+                                    bot.symbol, open_position, position.entry_sequences,
+                                    exchange_fills) || exchange_fills.empty()) {
+                            trade_tp_sync_available = false;
+                            std::cerr << " [PIONEX ENTRY SYNC] Could not restore bot-owned spot entry "
+                                      << "fills for " << bot.symbol << "; deferring new entries."
+                                      << std::endl;
+                        } else {
+                            std::vector<double> synced_prices;
+                            std::vector<int> synced_sequences;
+                            synced_prices.reserve(exchange_fills.size());
+                            synced_sequences.reserve(exchange_fills.size());
+                            for (const auto& fill : exchange_fills) {
+                                synced_prices.push_back(fill.price);
+                                synced_sequences.push_back(fill.entry_sequence);
+                            }
+                            if (synced_sequences != position.entry_sequences ||
+                                synced_prices != position.entry_prices ||
+                                position.entry_count != static_cast<int>(exchange_fills.size())) {
+                                position.entry_sequences = std::move(synced_sequences);
+                                position.entry_prices = std::move(synced_prices);
+                                position.entry_count = static_cast<int>(exchange_fills.size());
+                                position.tp_filled_entry_sequences.clear();
+                                position.checked_tp_sequences.clear();
+                                cycle_state_changed = true;
+                            }
+                            if (bot.take_profit_scope == "TRADE") {
+                                std::vector<int> filledSequences;
+                                if (active_exchange.getFilledTradeTakeProfitSequences(
+                                            bot.symbol, open_position, position.entry_sequences,
+                                            position.checked_tp_sequences, filledSequences)) {
+                                    for (const int sequence : filledSequences) {
+                                        if (std::find(position.tp_filled_entry_sequences.begin(),
+                                                      position.tp_filled_entry_sequences.end(), sequence) ==
+                                            position.tp_filled_entry_sequences.end()) {
+                                            position.tp_filled_entry_sequences.push_back(sequence);
+                                            cycle_state_changed = true;
+                                        }
+                                    }
+                                    position.last_entry_price = latestUnfilledEntryPrice(
+                                            position.entry_prices, position.entry_sequences,
+                                            position.tp_filled_entry_sequences);
+                                } else {
+                                    trade_tp_sync_available = false;
+                                }
+                            } else if (!position.entry_prices.empty() &&
+                                       std::abs(position.last_entry_price -
+                                                position.entry_prices.back()) > 1e-8) {
+                                position.last_entry_price = position.entry_prices.back();
+                                cycle_state_changed = true;
+                            }
+                        }
+                    }
                     if (bot.take_profit_scope == "TRADE" &&
+                        bot.exchange != "PIONEX" &&
                         std::any_of(position.entry_sequences.begin(), position.entry_sequences.end(),
                                     [&position](int sequence) {
                                         return sequence > 0 &&
@@ -387,7 +491,7 @@ int main() {
                                                         position.checked_tp_sequences.end();
                                     })) {
                         std::vector<int> filledSequences;
-                        if (exchange.getFilledTradeTakeProfitSequences(
+                        if (active_exchange.getFilledTradeTakeProfitSequences(
                                     bot.symbol, open_position, position.entry_sequences,
                                     position.checked_tp_sequences, filledSequences)) {
                             bool tpFillRecorded = false;
@@ -467,7 +571,9 @@ int main() {
                         }
 
                         std::vector<PositionEntryFill> entry_fills;
-                        if (!exchange.getPositionEntryFills(bot.symbol, open_position, entry_fills)) {
+                        if (!active_exchange.getPositionEntryFills(
+                                    bot.symbol, open_position, position->second.entry_sequences,
+                                    entry_fills)) {
                             all_grid_entry_fills_verified = false;
                             continue;
                         }
@@ -503,7 +609,7 @@ int main() {
                 if (!bot.active) {
                     int pending_order_count = 0;
                     std::vector<ActiveTakeProfitOrder> active_take_profit_orders;
-                    const bool orders_available = exchange.getPendingBotTakeProfitOrders(
+                    const bool orders_available = active_exchange.getPendingBotTakeProfitOrders(
                             bot.symbol, active_take_profit_orders, pending_order_count);
                     persistSyncHealth(config_fetcher, session.email, bot.symbol, true,
                                       long_position_count, short_position_count,
@@ -517,7 +623,7 @@ int main() {
                     (bot.take_profit_scope != "CYCLE" && bot.take_profit_scope != "TRADE")) {
                     int pending_order_count = 0;
                     std::vector<ActiveTakeProfitOrder> active_take_profit_orders;
-                    const bool orders_available = exchange.getPendingBotTakeProfitOrders(
+                    const bool orders_available = active_exchange.getPendingBotTakeProfitOrders(
                             bot.symbol, active_take_profit_orders, pending_order_count);
                     persistSyncHealth(config_fetcher, session.email, bot.symbol, true,
                                       long_position_count, short_position_count,
@@ -533,7 +639,7 @@ int main() {
                 bool cycle_tp_sync_available = true;
                 bool defer_entries_for_tp_sync = false;
                 if (bot.take_profit_scope == "CYCLE") {
-                    cycle_tp_sync_available = exchange.reconcileCycleTakeProfits(
+                    cycle_tp_sync_available = active_exchange.reconcileCycleTakeProfits(
                             bot.symbol, open_positions, bot.take_profit_pct, true,
                             &pending_order_count);
                     if (!cycle_tp_sync_available) {
@@ -542,7 +648,7 @@ int main() {
                                   << std::endl;
                     }
                 }
-                const bool order_snapshot_available = exchange.getPendingBotTakeProfitOrders(
+                const bool order_snapshot_available = active_exchange.getPendingBotTakeProfitOrders(
                         bot.symbol, active_take_profit_orders, pending_order_count);
                 const bool order_sync_available = order_snapshot_available;
                 defer_entries_for_tp_sync =
@@ -562,6 +668,13 @@ int main() {
                                   long_position_count, short_position_count, order_sync_available,
                                   pending_order_count, active_take_profit_orders,
                                   active_position_entries);
+                if (bot.exchange == "PIONEX" &&
+                    (!trade_tp_sync_available || !order_sync_available)) {
+                    std::cerr << " [PIONEX ORDER SYNC] Spot positions or take-profit orders could not "
+                              << "be verified for " << bot.symbol << "; deferring new entries."
+                              << std::endl;
+                    continue;
+                }
 
                 bool is_oversold = !bot.rsi_indicators.empty();
                 bool is_overbought = !bot.rsi_indicators.empty();
@@ -739,13 +852,13 @@ int main() {
                 }
                 if (long_signal) {
                     std::cout << " [SIGNAL - BUY] " << bot.symbol << " All configured indicators are bullish." << std::endl;
-                    executeOrderAndNotify(exchange, session.email, bot, "BUY",
+                    executeOrderAndNotify(active_exchange, session.email, bot, "BUY",
                                           "All configured indicators bullish", signal_rsi,
                                           last_close, positions, config_fetcher,
                                           markHammerCandleAttempt);
                 } else if (short_signal) {
                     std::cout << " [SIGNAL - SELL] " << bot.symbol << " All configured indicators are bearish." << std::endl;
-                    executeOrderAndNotify(exchange, session.email, bot, "SELL",
+                    executeOrderAndNotify(active_exchange, session.email, bot, "SELL",
                                           "All configured indicators bearish", signal_rsi,
                                           last_close, positions, config_fetcher,
                                           markHammerCandleAttempt);

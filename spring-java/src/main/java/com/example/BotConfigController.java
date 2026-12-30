@@ -33,6 +33,20 @@ public class BotConfigController{
         AppUser user = authentication.getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_USER"))
                 ? users.findByEmail(authentication.getName()).orElseThrow()
                 : null;
+        String exchange = newConfig.getExchange();
+        if (!exchange.equals("BITUNIX") && !exchange.equals("PIONEX")) {
+            return ResponseEntity.badRequest().build();
+        }
+        if (exchange.equals("PIONEX")) {
+            if (!"LONG".equals(newConfig.getTradingSide())) {
+                return ResponseEntity.badRequest().build();
+            }
+            if (newConfig.isActive() && (user == null ||
+                    user.getPionexApiKeyEncrypted() == null ||
+                    user.getPionexApiSecretEncrypted() == null)) {
+                return ResponseEntity.badRequest().build();
+            }
+        }
         BotConfig config = user == null ? repo.findBySymbol(symbol)
                 .orElseGet(() -> {
             BotConfig fresh = new BotConfig();
@@ -44,9 +58,19 @@ public class BotConfigController{
             fresh.setUser(user);
             return fresh;
         });
+        if (!config.getExchange().equals(exchange) && config.getUpdatedAt() != null &&
+                (config.isActive() || config.getLongTradeCount() > 0 || config.getShortTradeCount() > 0 ||
+                        !Boolean.TRUE.equals(config.getPositionSyncAvailable()) ||
+                        !Boolean.TRUE.equals(config.getOrderSyncAvailable()) ||
+                        (config.getLongPositionCount() != null && config.getLongPositionCount() > 0) ||
+                        (config.getShortPositionCount() != null && config.getShortPositionCount() > 0) ||
+                        (config.getPendingOrderCount() != null && config.getPendingOrderCount() > 0))) {
+            return ResponseEntity.status(409).build();
+        }
 
         config.setParameters(newConfig.getParameters());
         config.setActive(newConfig.isActive());
+        config.setExchange(exchange);
         config.setPriceStepPercentage(newConfig.getPriceStepPercentage());
         config.setTakeProfitPercentage(newConfig.getTakeProfitPercentage());
         config.setTradeQuantityForApi(newConfig.getTradeQuantityForApi());
@@ -85,6 +109,7 @@ public class BotConfigController{
 
         List<BotConfigResponse> responseList = activeConfigs.stream()
                 .map(config -> new BotConfigResponse(
+                        config.getExchange(),
                         config.getSymbol(),
                         config.isActive(),
                         config.getPriceStepPercentage(),

@@ -31,20 +31,30 @@ public class WorkerSessionsController {
     @GetMapping("/sessions")
     public ResponseEntity<List<WorkerSessionResponse>> sessions() {
         List<BotConfig> monitoredConfigs = configs
-                .findByUser_BitunixApiKeyEncryptedIsNotNullAndUser_BitunixApiSecretEncryptedIsNotNull()
+                .findByUserIsNotNull()
                 .stream()
-                .filter(config -> shouldMonitorStrategy(config))
+                .filter(config -> shouldMonitorStrategy(config) && hasCredentialsForExchange(config))
                 .toList();
         Map<Long, List<BotConfig>> configsByUser = monitoredConfigs.stream()
                 .collect(Collectors.groupingBy(config -> config.getUser().getId()));
         List<WorkerSessionResponse> sessions = users
-                .findByBitunixApiKeyEncryptedIsNotNullAndBitunixApiSecretEncryptedIsNotNull().stream()
-                .map(user -> new WorkerSessionResponse(
+                .findWithExchangeCredentials().stream()
+                .filter(user -> configsByUser.containsKey(user.getId()))
+                .map(user -> {
+                    List<BotConfig> userConfigs = configsByUser.get(user.getId());
+                    boolean needsBitunix = userConfigs.stream()
+                            .anyMatch(config -> "BITUNIX".equals(config.getExchange()));
+                    boolean needsPionex = userConfigs.stream()
+                            .anyMatch(config -> "PIONEX".equals(config.getExchange()));
+                    return new WorkerSessionResponse(
                         user.getEmail(),
-                        encryption.decrypt(user.getBitunixApiKeyEncrypted()),
-                        encryption.decrypt(user.getBitunixApiSecretEncrypted()),
-                        configsByUser.getOrDefault(user.getId(), List.of()).stream()
+                        needsBitunix ? decryptIfPresent(user.getBitunixApiKeyEncrypted()) : "",
+                        needsBitunix ? decryptIfPresent(user.getBitunixApiSecretEncrypted()) : "",
+                        needsPionex ? decryptIfPresent(user.getPionexApiKeyEncrypted()) : "",
+                        needsPionex ? decryptIfPresent(user.getPionexApiSecretEncrypted()) : "",
+                        userConfigs.stream()
                                 .map(config -> new BotConfigResponse(
+                                        config.getExchange(),
                                         config.getSymbol(), config.isActive(),
                                         config.getPriceStepPercentage(), config.getTakeProfitPercentage(),
                                         config.getTradeQuantityForApi(),
@@ -68,9 +78,21 @@ public class WorkerSessionsController {
                                                 config.getTradingSide(),
                                                 config.getRsiIndicators(), config.getHammerTimeframe(),
                                                 config.getHammerIndicators(), config.getVolumeIndicators())))
-                                .toList()))
+                                .toList());
+                })
                 .toList();
         return ResponseEntity.ok(sessions);
+    }
+
+    private boolean hasCredentialsForExchange(BotConfig config) {
+        AppUser user = config.getUser();
+        return "PIONEX".equals(config.getExchange())
+                ? user.getPionexApiKeyEncrypted() != null && user.getPionexApiSecretEncrypted() != null
+                : user.getBitunixApiKeyEncrypted() != null && user.getBitunixApiSecretEncrypted() != null;
+    }
+
+    private String decryptIfPresent(String encryptedValue) {
+        return encryptedValue == null ? "" : encryption.decrypt(encryptedValue);
     }
 
     @PostMapping("/sync-health")

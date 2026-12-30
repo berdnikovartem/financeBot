@@ -10,6 +10,15 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class BotConfigTests {
+    @Test
+    void exchangeDefaultsToBitunixAndNormalizesConfiguredProvider() {
+        BotConfig config = new BotConfig();
+        assertEquals("BITUNIX", config.getExchange());
+
+        config.setExchange("pionex");
+        assertEquals("PIONEX", config.getExchange());
+    }
+
 
     @Test
     void recordsAverageEntryPriceForLongTrades() {

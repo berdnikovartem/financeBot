@@ -19,6 +19,7 @@
 struct PositionEntryFill {
     std::string order_id;
     double price = 0.0;
+    int entry_sequence = 0;
 };
 
 namespace position_entry_fills {

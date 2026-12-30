@@ -6,6 +6,7 @@ import java.util.Map;
 
 public class BotConfigResponse {
     private String symbol;
+    private String exchange;
     private boolean active;
     private double price_step_percentage;
     private double take_profit_percentage;
@@ -24,7 +25,7 @@ public class BotConfigResponse {
     private List<Integer> short_tp_filled_entry_sequences;
     private ParametersDto parameters;
 
-    public BotConfigResponse(String symbol, boolean active, double price_step_percentage,
+    public BotConfigResponse(String exchange, String symbol, boolean active, double price_step_percentage,
                              double take_profit_percentage, double trade_quantity,
                              Double last_long_entry_price, Double last_short_entry_price,
                              int long_trade_count, int short_trade_count,
@@ -35,6 +36,7 @@ public class BotConfigResponse {
                              List<Integer> short_tp_filled_entry_sequences,
                              ParametersDto parameters) {
         this.symbol = symbol;
+        this.exchange = exchange;
         this.active = active;
         this.price_step_percentage = price_step_percentage;
         this.take_profit_percentage = take_profit_percentage;
@@ -57,6 +59,7 @@ public class BotConfigResponse {
     }
 
     public String getSymbol() { return symbol; }
+    public String getExchange() { return exchange; }
     public boolean isActive() { return active; }
     public double getPrice_step_percentage() { return price_step_percentage; }
     public double getTake_profit_percentage() { return take_profit_percentage; }

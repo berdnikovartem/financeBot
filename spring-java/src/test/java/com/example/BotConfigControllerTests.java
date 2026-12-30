@@ -19,6 +19,77 @@ import static org.mockito.Mockito.when;
 class BotConfigControllerTests {
 
     @Test
+    void activePionexStrategyRequiresLongOnlyAndSavedPionexCredentials() {
+        BotConfigRepository configs = mock(BotConfigRepository.class);
+        AppUserRepository users = mock(AppUserRepository.class);
+        AppUser user = new AppUser("user@example.com", "password-hash");
+        when(users.findByEmail(user.getEmail())).thenReturn(Optional.of(user));
+        BotConfigController controller = new BotConfigController(configs, users);
+        var authentication = new UsernamePasswordAuthenticationToken(
+                user.getEmail(), null, List.of(new SimpleGrantedAuthority("ROLE_USER")));
+
+        BotConfig request = new BotConfig();
+        request.setExchange("PIONEX");
+        request.setActive(true);
+        request.setParameters(Map.of("trading_side", "LONG"));
+
+        var response = controller.updateConfig("BTCUSDT", request, authentication);
+
+        assertEquals(400, response.getStatusCode().value());
+        verify(configs, org.mockito.Mockito.never()).save(org.mockito.ArgumentMatchers.any(BotConfig.class));
+    }
+
+    @Test
+    void activePionexStrategyRejectsShortSideEvenWhenCredentialsExist() {
+        BotConfigRepository configs = mock(BotConfigRepository.class);
+        AppUserRepository users = mock(AppUserRepository.class);
+        AppUser user = new AppUser("user@example.com", "password-hash");
+        user.setPionexApiKeyEncrypted("encrypted-key");
+        user.setPionexApiSecretEncrypted("encrypted-secret");
+        when(users.findByEmail(user.getEmail())).thenReturn(Optional.of(user));
+        BotConfigController controller = new BotConfigController(configs, users);
+        var authentication = new UsernamePasswordAuthenticationToken(
+                user.getEmail(), null, List.of(new SimpleGrantedAuthority("ROLE_USER")));
+
+        BotConfig request = new BotConfig();
+        request.setExchange("PIONEX");
+        request.setActive(true);
+        request.setParameters(Map.of("trading_side", "SHORT"));
+
+        var response = controller.updateConfig("BTCUSDT", request, authentication);
+
+        assertEquals(400, response.getStatusCode().value());
+        verify(configs, org.mockito.Mockito.never()).save(org.mockito.ArgumentMatchers.any(BotConfig.class));
+    }
+
+    @Test
+    void activeLongOnlyPionexStrategySavesWhenCredentialsAreConfigured() {
+        BotConfigRepository configs = mock(BotConfigRepository.class);
+        AppUserRepository users = mock(AppUserRepository.class);
+        AppUser user = new AppUser("user@example.com", "password-hash");
+        user.setPionexApiKeyEncrypted("encrypted-key");
+        user.setPionexApiSecretEncrypted("encrypted-secret");
+        when(users.findByEmail(user.getEmail())).thenReturn(Optional.of(user));
+        when(configs.findByUserAndSymbol(user, "BTCUSDT")).thenReturn(Optional.empty());
+        when(configs.save(org.mockito.ArgumentMatchers.any(BotConfig.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        BotConfigController controller = new BotConfigController(configs, users);
+        var authentication = new UsernamePasswordAuthenticationToken(
+                user.getEmail(), null, List.of(new SimpleGrantedAuthority("ROLE_USER")));
+
+        BotConfig request = new BotConfig();
+        request.setExchange("PIONEX");
+        request.setActive(true);
+        request.setParameters(Map.of("trading_side", "LONG"));
+
+        var response = controller.updateConfig("BTCUSDT", request, authentication);
+
+        assertEquals(200, response.getStatusCode().value());
+        assertEquals("PIONEX", response.getBody().getExchange());
+        assertEquals("BTCUSDT", response.getBody().getSymbol());
+    }
+
+    @Test
     void takeProfitScopeDefaultsToCycleAndAcceptsPerTrade() {
         BotConfig config = new BotConfig();
         assertEquals("CYCLE", config.getTakeProfitScope());

@@ -22,6 +22,12 @@ public class AppUser {
     @Column(length = 4096)
     private String bitunixApiSecretEncrypted;
 
+    @Column(length = 4096)
+    private String pionexApiKeyEncrypted;
+
+    @Column(length = 4096)
+    private String pionexApiSecretEncrypted;
+
     protected AppUser() {
     }
 
@@ -35,7 +41,11 @@ public class AppUser {
     public String getPasswordHash() { return passwordHash; }
     public String getBitunixApiKeyEncrypted() { return bitunixApiKeyEncrypted; }
     public String getBitunixApiSecretEncrypted() { return bitunixApiSecretEncrypted; }
+    public String getPionexApiKeyEncrypted() { return pionexApiKeyEncrypted; }
+    public String getPionexApiSecretEncrypted() { return pionexApiSecretEncrypted; }
 
     public void setBitunixApiKeyEncrypted(String value) { this.bitunixApiKeyEncrypted = value; }
     public void setBitunixApiSecretEncrypted(String value) { this.bitunixApiSecretEncrypted = value; }
+    public void setPionexApiKeyEncrypted(String value) { this.pionexApiKeyEncrypted = value; }
+    public void setPionexApiSecretEncrypted(String value) { this.pionexApiSecretEncrypted = value; }
 }

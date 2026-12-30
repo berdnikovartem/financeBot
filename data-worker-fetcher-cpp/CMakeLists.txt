@@ -13,7 +13,10 @@ add_executable(crypto_worker
         src/ConfigFetcher.cpp
         src/MarketAnalyzer.cpp
         src/Bitunix.cpp
+        src/Pionex.cpp
         src/Bitunix.h
+        src/Pionex.h
+        src/TradingExchange.h
 )
 
 target_link_libraries(crypto_worker
@@ -74,4 +77,17 @@ if(BUILD_TESTING)
             nlohmann_json::nlohmann_json
     )
     add_test(NAME cycle_take_profit_order_plan_tests COMMAND cycle_take_profit_order_plan_tests)
+
+    add_executable(pionex_exchange_tests
+            tests/PionexExchangeTests.cpp
+            src/Pionex.cpp
+    )
+    target_include_directories(pionex_exchange_tests PRIVATE src)
+    target_link_libraries(pionex_exchange_tests
+            PRIVATE
+            nlohmann_json::nlohmann_json
+            CURL::libcurl
+            OpenSSL::Crypto
+    )
+    add_test(NAME pionex_exchange_tests COMMAND pionex_exchange_tests)
 endif()
